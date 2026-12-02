@@ -3,13 +3,13 @@ export type { ChatOptions, ChatResult, ClientOptions, Message, Privacy, ReceiptL
 export * from "./errors.js";
 export { verifyReceipt, loadKeys } from "./verify.js";
 export type { VerificationResult, VerifyOptions } from "./verify.js";
-export { checkFormat, signingPayload, verifyDisclosure, verifyL1, verifyL2, RECEIPT_VERSION, RECEIPT_VERSIONS, chainCheckField } from "./receipt.js";
+export { checkFormat, signingPayload, verifyDisclosure, verifyL1, verifyL2, RECEIPT_VERSION, RECEIPT_VERSIONS, chainCheckField, receiptField } from "./receipt.js";
 export type { Receipt, Result, Disclosure } from "./receipt.js";
 export { importJwk, importKeySet, keyIdFor } from "./keys.js";
 export type { Jwk, TrustedKey } from "./keys.js";
 export { DEFAULT_TRUSTED_KEYS } from "./default-keys.js";
 export { canonicalString, canonicalBytes } from "./canonical.js";
-export { chainDigest, chainFnv, logDigests, normalizeText, parseLog, promptHash, taggedHash, textHash, tokenHash } from "./hash.js";
+export { chainDigest, logDigests, normalizeText, parseLog, promptHash, taggedHash, textHash, tokenHash } from "./hash.js";
 export type { LogLine } from "./hash.js";
 export { b64u, b64uDecode } from "./bytes.js";
 export { VERSION } from "./version.js";

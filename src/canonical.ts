@@ -1,5 +1,5 @@
 // Canonical JSON for receipts r1: keys sorted by code point, no whitespace,
-// UTF-8, non-ASCII literal, integers only (no floats).
+// UTF-8, non-ASCII literal, whole numbers only (no fractions).
 function cmp(a: string, b: string): number {
   const A = Array.from(a), B = Array.from(b);
   for (let i = 0; i < Math.min(A.length, B.length); i++) {
@@ -14,7 +14,8 @@ function enc(v: unknown, path: string): string {
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "string") return JSON.stringify(v);
   if (typeof v === "number") {
-    if (!Number.isSafeInteger(v)) throw new Error(`${path}: only integers are allowed`);
+    if (!(Number.isFinite(v) && Math.floor(v) === v && Math.abs(v) <= 9007199254740991))
+      throw new Error(`${path}: only whole numbers are allowed`);
     return String(v);
   }
   if (Array.isArray(v)) return "[" + v.map((x, i) => enc(x, `${path}[${i}]`)).join(",") + "]";

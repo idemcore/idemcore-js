@@ -8,12 +8,17 @@ export async function taggedHash(tag: string, ...parts: Uint8Array[]): Promise<s
   return hex(await sha256(concat(...chunks)));
 }
 
+/** True for a finite whole number (no fraction). */
+export const isWhole = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.floor(v) === v;
+/** Whole number within the JSON-safe range (|v| <= 2^53 - 1). */
+export const isSafeWhole = (v: unknown): v is number => isWhole(v) && Math.abs(v) <= 9007199254740991;
 export function tokenBytes(ids: number[]): Uint8Array {
   const b = new Uint8Array(ids.length * 4);
-  const dv = new DataView(b.buffer);
   ids.forEach((id, i) => {
-    if (!Number.isInteger(id) || id < 0 || id > 0xffffffff) throw new Error(`token id out of range at ${i}`);
-    dv.setUint32(i * 4, id, true);
+    if (!isWhole(id) || id < 0 || id > 0xffffffff)
+      throw new Error(`token id out of range at ${i}`);
+    for (let j = 0; j < 4; j++)
+      b[i * 4 + j] = Math.floor(id / 2 ** (8 * j)) % 256;
   });
   return b;
 }
@@ -26,7 +31,9 @@ export const normalizeText = (s: string): string => s.normalize("NFC").replace(W
 /** Hash of the displayed answer text (receipt field `output_text_hash`). */
 export const textHash = (text: string, salt: Uint8Array) => taggedHash("text", salt, utf8(normalizeText(text)));
 
-/** One position of the public token log (`idemcore-log/r1-public`): `pi j h hc`. */
+/** One position of the public token log (`idemcore-log/r1-public`): `pi j h hc`.
+ * Format v2 logs (`FORMAT idemcore-log/v2`) are checked with the open verifier
+ * `idemcore-verify` 0.4.0 or later. */
 export interface LogLine { pi: bigint; j: bigint; h: bigint; hc: bigint }
 
 export function parseLog(text: string): { lines: LogLine[]; all: string | null } {
@@ -36,6 +43,8 @@ export function parseLog(text: string): { lines: LogLine[]; all: string | null }
     const s = raw.trim();
     if (!s || s.startsWith("#")) return;
     const f = s.split(/\s+/);
+    if (f[0] === "FORMAT")
+      throw new Error("format v2 log: check it with idemcore-verify 0.4.0 or later (this receipt format commits to the earlier log format)");
     if (f[0] === "ALL") {
       if (f.length !== 2 || !/^[0-9a-fA-F]{1,16}$/.test(f[1])) throw new Error(`log line ${n + 1}: malformed ALL line`);
       all = f[1].toLowerCase(); return;
@@ -51,20 +60,6 @@ export function parseLog(text: string): { lines: LogLine[]; all: string | null }
   return { lines, all };
 }
 
-const FNV_OFFSET = 0xcbf29ce484222325n, FNV_PRIME = 0x100000001b3n, MASK = (1n << 64n) - 1n;
-
-function fnv(data: Uint8Array, start: bigint): bigint {
-  let h = start;
-  for (const b of data) h = ((h ^ BigInt(b)) * FNV_PRIME) & MASK;
-  return h;
-}
-
-export function chainFnv(lines: LogLine[]): string {
-  let a = FNV_OFFSET;
-  for (const l of lines) { a = fnv(le64(l.h), a); a = fnv(le64(l.hc), a); }
-  return a.toString(16).padStart(16, "0");
-}
-
 export async function chainDigest(lines: LogLine[]): Promise<string> {
   let c = await sha256(utf8("idemcore/chain/r1\0"));
   for (const l of lines) c = await sha256(concat(c, le64(l.pi), le64(l.j), le64(l.h), le64(l.hc)));
@@ -73,5 +68,5 @@ export async function chainDigest(lines: LogLine[]): Promise<string> {
 
 export async function logDigests(text: string) {
   const p = parseLog(text);
-  return { positions: p.lines.length, chain_digest: await chainDigest(p.lines), chain_fnv: chainFnv(p.lines), all_line: p.all };
+  return { positions: p.lines.length, chain_digest: await chainDigest(p.lines), all_line: p.all };
 }

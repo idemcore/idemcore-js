@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { b64u, b64uDecode, checkFormat, DEFAULT_TRUSTED_KEYS, importKeySet, importJwk, logDigests, verifyDisclosure,
-  verifyL1, verifyL2, verifyReceipt, loadKeys, RECEIPT_VERSION, RECEIPT_VERSIONS, chainCheckField } from "../dist/index.js";
+  verifyL1, verifyL2, verifyReceipt, loadKeys, RECEIPT_VERSION, RECEIPT_VERSIONS, chainCheckField, receiptField } from "../dist/index.js";
 import { V } from "./mock.mjs";
 const _dir = dirname(fileURLToPath(import.meta.url));
 const V1 = JSON.parse(readFileSync(join(_dir, "fixtures/vectors_r1.json"), "utf8"));
@@ -46,11 +46,13 @@ test("base64url round trip", () => {
 
 test("log and format", async () => {
   const d = await logDigests(V.log_text);
-  assert.equal(d.chain_fnv, d.all_line);
+  assert.equal(d.chain_digest, V.receipts.full.chain_digest);
+  assert.equal("chain_fnv" in d, false);
   const six = V.log_text.replace("\nALL", " 1 2\nALL");
   assert.equal((await verifyL2(V.receipts.full, six)).ok, false);
   assert.ok(checkFormat({ ...V.receipts.full, extra: 1 }).includes("unknown field extra"));
   assert.ok(checkFormat({ ...V.receipts.full, seed: 1.5 }).length > 0);
+  await assert.rejects(() => logDigests("FORMAT idemcore-log/v2\n"), /idemcore-verify 0\.4\.0 or later/);
 });
 
 test("keys", async () => {
@@ -84,5 +86,8 @@ test("r1 and r2 reference vectors verify", async () => {
   assert.ok(checkFormat({ ...r, receipt_version: "r3" }).some((e) => e.includes("unsupported")));
   const keys = [await importJwk(V2.public_jwk, "test")];
   assert.equal((await verifyL1({ ...r, variant: 1 }, keys)).ok, false);
-  assert.ok((await verifyL2({ ...r, chain_check: "0".repeat(16) }, V1.log)).errors.includes("chain_check mismatch"));
+  assert.equal((await verifyL2({ ...r, chain_check: "0".repeat(16) }, V1.log)).ok, true); // L2 checks chain_digest only
+  assert.ok((await verifyL2({ ...r, chain_digest: "0".repeat(64) }, V1.log)).errors.includes("chain_digest mismatch"));
+  assert.equal(receiptField(r, "variant"), r.variant);
+  assert.equal(receiptField(r, "engine_version"), r.engine_version);
 });

@@ -1,10 +1,21 @@
 # Changelog
 
+## 0.3.1 (unreleased)
+
+- L2 recomputes the receipt's SHA-256 `chain_digest` from the public log and checks
+  the position count. The 16-hex chain check field is no longer recomputed locally,
+  and the export of the earlier 64-bit checksum helper is removed.
+- Passing a format v2 log (`FORMAT idemcore-log/v2`) to L2 reports that it should be
+  checked with the open verifier `idemcore-verify` 0.4.0 or later.
+- New `receiptField(receipt, name)` reads an r2 field name from r1 or r2 receipts;
+  trace replay uses it to compare receipts across formats.
+- Matches the Python SDK (`idemcore` 0.3.1).
+
 ## 0.3.0 (2026-11-05)
 
-- Receipt verification accepts format **r2** as well as r1. r2 only renames three
-  fields (`seed`→`variant`, `chain_fnv`→`chain_check`, `kernel_version`→`engine_version`);
-  the signing domain and algorithm are unchanged. Existing r1 receipts still verify.
+- Receipt verification accepts format **r2** as well as r1. r2 renames three
+  fields (for example `seed`→`variant`); the signing domain and algorithm are
+  unchanged. Existing r1 receipts still verify.
 - The live API returns r2 receipts to this SDK (User-Agent 0.3.0). SDKs ≤0.2.x still
   receive r1.
 - Trace replay compares aliased receipt fields across r1/r2.

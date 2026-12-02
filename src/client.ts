@@ -164,8 +164,8 @@ export class Idemcore {
   #chatBody(messages: Message[], o: ChatOptions, stream: boolean) {
     if (o.temperature !== undefined && o.temperature !== null && o.temperature !== 0)
       throw new InvalidRequestError("temperature is fixed at 0 (greedy decoding)", { type: "invalid_request_error" });
-    if (o.maxTokens !== undefined && (!Number.isInteger(o.maxTokens) || o.maxTokens < 1 || o.maxTokens > 2048))
-      throw new InvalidRequestError("maxTokens must be an integer from 1 to 2048", { type: "invalid_request_error" });
+    if (o.maxTokens !== undefined && (!(Number.isFinite(o.maxTokens) && Math.floor(o.maxTokens) === o.maxTokens) || o.maxTokens < 1 || o.maxTokens > 2048))
+      throw new InvalidRequestError("maxTokens must be a whole number from 1 to 2048", { type: "invalid_request_error" });
     if (o.privacy !== undefined && o.privacy !== "hash_only" && o.privacy !== "full")
       throw new InvalidRequestError("privacy must be hash_only or full", { type: "invalid_request_error" });
     const b: Record<string, unknown> = { messages };

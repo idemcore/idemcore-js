@@ -2,7 +2,8 @@
 // Same format and hashes as the Python SDK; a trace recorded by one verifies in the other.
 import { canonicalBytes } from "./canonical.js";
 import { b64u, b64uDecode, concat, hex, sha256, subtle, utf8 } from "./bytes.js";
-import { taggedHash } from "./hash.js";
+import { isSafeWhole, taggedHash } from "./hash.js";
+import { receiptField } from "./receipt.js";
 import { keyIdFor, type TrustedKey } from "./keys.js";
 import { loadKeys, verifyReceipt } from "./verify.js";
 import type { ChatOptions, ChatResult, Idemcore, Message, Privacy } from "./client.js";
@@ -10,11 +11,11 @@ import { VERSION } from "./version.js";
 
 export const TRACE_FORMAT = "idemcore-trace/r1";
 const SIG_DOMAIN = utf8("idemcore-trace/r1\n");
-// Receipt field names (r1 first, r2 alias second). Compare by value across versions.
-const SAME: string[][] = [["model_id"], ["weights_hash"], ["decoding"], ["seed", "variant"], ["prompt_tokens"], ["output_tokens"], ["chain_digest"], ["chain_fnv", "chain_check"], ["finish_reason"]];
-const ENV: string[][] = [["engine_build"], ["kernel_version", "engine_version"]];
-const rf = (r: Record<string, unknown>, names: string[]) => { for (const n of names) if (n in r) return r[n]; return undefined; };
-const rn = (r: Record<string, unknown>, names: string[]) => names.find((n) => n in r) ?? names[0];
+// Receipt fields compared between a recorded answer and its replay, by r2 name; r1 receipts are read via receiptField.
+const SAME = ["model_id", "weights_hash", "decoding", "variant", "prompt_tokens", "output_tokens", "chain_digest", "chain_check", "finish_reason"];
+const ENV = ["engine_build", "engine_version"];
+const rf = (r: Record<string, unknown>, name: string) => receiptField(r, name);
+const rn = (_r: Record<string, unknown>, name: string) => name;
 
 export type StepType = "model" | "tool" | "note";
 export interface TraceStep { index: number; type: StepType; prev: string; body: Record<string, any>; hash: string }
@@ -66,7 +67,7 @@ export const manifestHash = (m: TraceManifest) => h("trace-manifest", canonicalB
 export const requestHash = (r: unknown) => h("trace-request", canonicalBytes(r));
 export const textSha = (t: string) => h("trace-text", utf8(t));
 const intDict = (d: unknown): Record<string, number> =>
-  Object.fromEntries(Object.entries((d ?? {}) as Record<string, unknown>).filter(([, v]) => Number.isSafeInteger(v))) as Record<string, number>;
+  Object.fromEntries(Object.entries((d ?? {}) as Record<string, unknown>).filter(([, v]) => isSafeWhole(v))) as Record<string, number>;
 const normMsgs = (m: string | Message[]): Message[] =>
   typeof m === "string" ? [{ role: "user", content: m }] : m.map((x) => ({ role: x.role, content: x.content }));
 // Session ids are identifiers, not secrets; the Math.random fallback only runs where WebCrypto is not global (Node 18).
@@ -324,9 +325,9 @@ export function compareModel(rec: Record<string, any>, n: ChatResult): StepRepor
     }
   } else rep.notes.push("token ids not disclosed on one side; compared chain digest and text");
   if (rec.output_text !== n.text) rep.diffs.push("output text differs");
-  for (const names of SAME) if (rf(a, names) !== rf(b, names)) rep.diffs.push(`receipt ${rn(a, names)} differs`);
+  for (const name of SAME) if (rf(a, name) !== rf(b, name)) rep.diffs.push(`receipt ${rn(a, name)} differs`);
   if (a.privacy === "full" && b.privacy === "full" && a.output_token_hash !== b.output_token_hash) rep.diffs.push("receipt output_token_hash differs");
-  for (const names of ENV) if (rf(a, names) !== rf(b, names)) rep.notes.push(`${rn(a, names)} changed: ${String(rf(a, names))} -> ${String(rf(b, names))}`);
+  for (const name of ENV) if (rf(a, name) !== rf(b, name)) rep.notes.push(`${rn(a, name)} changed: ${String(rf(a, name))} -> ${String(rf(b, name))}`);
   rep.identical = rep.diffs.length === 0;
   return rep;
 }
