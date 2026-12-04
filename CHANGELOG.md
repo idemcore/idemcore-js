@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- README notes that format v2 logs should be checked with `idemcore-verify`
+  0.4.0 or later, and that `getReceiptLog` has no `log_format` parameter.
+
 ## 0.3.1 (unreleased)
 
 - L2 recomputes the receipt's SHA-256 `chain_digest` from the public log and checks

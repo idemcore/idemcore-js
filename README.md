@@ -10,6 +10,7 @@ answer comes with a signed receipt, and this package can check that receipt loca
 * Server-side checks: remote verify, replay on an independent build (L3), audit export.
 * Zero dependencies, `fetch` + WebCrypto only. ESM with TypeScript types.
   Node 18+, Deno, Bun, Cloudflare Workers and other edge runtimes.
+  To check format v2 logs, use the open verifier `idemcore-verify` (0.4.0 or later).
 
 Decoding is greedy: **temperature is fixed at 0**. Any other temperature throws
 `InvalidRequestError` before a request is made.
@@ -73,6 +74,10 @@ console.log("\n" + result.receiptId);
 ```ts
 await client.getReceipt("rcpt_...");                 // GET  /v1/receipts/{id}
 const log = await client.getReceiptLog("rcpt_...");  // GET  /v1/receipts/{id}/log
+// getReceiptLog has no logFormat / log_format parameter; it returns the log
+// the API serves by default. To fetch a format v2 log, call
+// GET /v1/receipts/{id}/log?log_format=v2 yourself and check it with
+// idemcore-verify 0.4.0 or later.
 await client.verifyRemote(r.receipt, { messages: r.messages, salt: r.salt, outputTokenIds: r.outputTokenIds });
 await client.replayResult(r);                        // POST /v1/receipts/replay (L3)
 await client.auditExport({ since: "2026-10-01", until: "2026-10-31" }); // NDJSON lines
