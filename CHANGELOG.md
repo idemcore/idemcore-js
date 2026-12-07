@@ -7,7 +7,8 @@
   receipt's `log_chain` equals the `CHAIN` recomputed from its format v2 log and that the log covers
   `prompt_tokens + output_tokens` positions. Before, L1 failed with "unsupported receipt_version
   r6-draft" and L2 failed on the v2 log, so `ok` was `false` while `verifyRemote()` returned `true`.
-  Rules follow the open verifier (`idemcore-verify` 0.4.0+). r6-draft is a draft format.
+  r6-draft support follows the current open verifier (`idemcore-verify` 0.4.0+) and may change until
+  r6 is frozen; `verifyRemote()` remains the reference check. No spec change.
 - New exports: `R6_DRAFT`, `parseLogV2`, `chainV2`, `logDigestsV2`, `LOG_V2`, type `LogLineV2`.
   `RECEIPT_VERSIONS` is now `["r1", "r2", "r6-draft"]`; r1 and r2 receipts verify as before, and an r1/r2 receipt
   given a v2 log still reports a format error.

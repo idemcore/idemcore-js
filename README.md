@@ -57,7 +57,9 @@ console.log(v.levels);               // { L1, L2, disclosure }
 
 Local verification supports receipt formats `r1`, `r2` and `r6-draft`. An `r6-draft` receipt
 (what the API returns now) commits to a format v2 token log through `log_chain`, and L2
-recomputes that chain from the log. `r6-draft` is a draft format and may still change.
+recomputes that chain from the log. `r6-draft` support follows the current open verifier
+(`idemcore-verify`) and may change until r6 is frozen. `client.verifyRemote()` (server-side
+L1/L2 and disclosure) remains the reference check.
 
 `r.receipt` is the full signed receipt and `r.salt` the base64url salt of a
 `hash_only` receipt (the default privacy mode). Anyone with the salt and the text can
