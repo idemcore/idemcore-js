@@ -1,12 +1,16 @@
-// Offline verification of Idemcore receipts r1 and r2 (L1 signature, L2 chain, disclosure).
+// Offline verification of Idemcore receipts r1, r2 and r6-draft (L1 signature, L2 chain, disclosure).
 // r2 renames three r1 fields (one of them seed→variant); signing is identical.
+// r6-draft commits to a format v2 log through log_format + log_chain instead of chain_digest + chain_check;
+// signing is identical. The draft rules follow the open verifier (idemcore-verifier, receipt_r6.py).
 import { canonicalBytes, canonicalString } from "./canonical.js";
 import { b64uDecode, concat, utf8 } from "./bytes.js";
-import { isSafeWhole, logDigests, promptHash, textHash, tokenHash } from "./hash.js";
+import { isSafeWhole, LOG_V2, logDigests, logDigestsV2, promptHash, textHash, tokenHash } from "./hash.js";
 import type { TrustedKey } from "./keys.js";
 
 export const RECEIPT_VERSION = "r2";
-export const RECEIPT_VERSIONS = ["r1", "r2"];
+export const RECEIPT_VERSIONS = ["r1", "r2", "r6-draft"];
+/** r6-draft: DRAFT receipt format whose log commitment is `log_chain` over a format v2 log. */
+export const R6_DRAFT = "r6-draft";
 const SIG_DOMAIN = utf8("idemcore-receipt/r1\n");
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/;
 const COMMON: Record<string, "str" | "int"> = {
@@ -20,13 +24,18 @@ const REQUIRED_R2: Record<string, "str" | "int"> = { ...COMMON, variant: "int", 
 // engine_version); they are bound by the signature.
 const REQUIRED_R1: Record<string, "str" | "int"> = { ...COMMON, seed: "int" };
 const R1_LEGACY_COUNT = 2;
+// r6-draft (the draft rules are all in this block): no chain_digest / chain_check; adds log_format and log_chain.
+const { chain_digest: _cd, chain_check: _cc, ...COMMON_R6 } = COMMON;
+const REQUIRED_R6: Record<string, "str" | "int"> = { ...COMMON_R6, variant: "int", engine_version: "str", log_format: "str", log_chain: "str" };
+const HASH_FIELDS_R6 = ["weights_hash", "prompt_hash", "params_hash", "output_token_hash", "log_chain"];
 // output_text_hash is a proposed optional field (see EMBED_SPEC in the extension repo).
 const OPTIONAL: Record<string, "str"> = { finish_reason: "str", request_id: "str", output_text_hash: "str" };
+const OPTIONAL_LISTS = ["attachments"]; // r6-draft only: a non-empty list when present
 const HASH_FIELDS = ["weights_hash", "prompt_hash", "params_hash", "output_token_hash", "chain_digest"];
 const r1Legacy = (r: Record<string, unknown>) => Object.keys(r).filter((k) => !(k in REQUIRED_R1) && !(k in OPTIONAL)).sort();
 /** Name of the 16-hex chain check field for this receipt's version (`chain_check` in r2; its earlier name in r1). */
 export function chainCheckField(r: Record<string, unknown>): string {
-  if (r.receipt_version === "r2")
+  if (r.receipt_version === "r2" || r.receipt_version === R6_DRAFT)
     return "chain_check";
   for (const k of r1Legacy(r))
     if (typeof r[k] === "string" && HEX16.test(r[k] as string))
@@ -62,14 +71,15 @@ export function checkFormat(r: unknown): string[] {
   if (typeof r !== "object" || r === null || Array.isArray(r)) return ["receipt is not an object"];
   const o = r as Record<string, unknown>, errs: string[] = [];
   if (!RECEIPT_VERSIONS.includes(o.receipt_version as string)) return [`unsupported receipt_version ${String(o.receipt_version)}`];
-  const REQUIRED = o.receipt_version === "r2" ? REQUIRED_R2 : REQUIRED_R1, CHK = chainCheckField(o);
+  const r6 = o.receipt_version === R6_DRAFT;
+  const REQUIRED = r6 ? REQUIRED_R6 : o.receipt_version === "r2" ? REQUIRED_R2 : REQUIRED_R1, CHK = chainCheckField(o);
   for (const [k, t] of Object.entries(REQUIRED)) {
     if (!(k in o))
       errs.push(`missing field ${k}`);
     else if (t === "int" ? !isSafeWhole(o[k]) : typeof o[k] !== "string")
       errs.push(`field ${k} must be ${t}`);
   }
-  const extra = Object.keys(o).filter((k) => !(k in REQUIRED) && !(k in OPTIONAL));
+  const extra = Object.keys(o).filter((k) => !(k in REQUIRED) && !(k in OPTIONAL) && !(r6 && OPTIONAL_LISTS.includes(k)));
   if (o.receipt_version === "r1") {
     const strs = extra.filter((k) => typeof o[k] === "string");
     for (const k of extra)
@@ -85,9 +95,16 @@ export function checkFormat(r: unknown): string[] {
     if (k in o && typeof o[k] !== "string")
       errs.push(`field ${k} must be str`);
   if (errs.length) return errs;
-  for (const k of HASH_FIELDS) if (!HEX64.test(o[k] as string)) errs.push(`${k} must be 64 lowercase hex`);
+  if (r6) {
+    for (const k of OPTIONAL_LISTS)
+      if (k in o && (!Array.isArray(o[k]) || (o[k] as unknown[]).length === 0))
+        errs.push(`field ${k} must be a non-empty list`);
+    if (errs.length) return errs;
+  }
+  for (const k of r6 ? HASH_FIELDS_R6 : HASH_FIELDS) if (!HEX64.test(o[k] as string)) errs.push(`${k} must be 64 lowercase hex`);
+  if (r6 && o.log_format !== LOG_V2) errs.push(`log_format must be ${LOG_V2}`);
   if ("output_text_hash" in o && !HEX64.test(o.output_text_hash as string)) errs.push("output_text_hash must be 64 lowercase hex");
-  if (typeof o[CHK] !== "string" || !HEX16.test(o[CHK] as string))
+  if (!r6 && (typeof o[CHK] !== "string" || !HEX16.test(o[CHK] as string)))
     errs.push(`${CHK} must be 16 lowercase hex`);
   if (o.privacy !== "hash_only" && o.privacy !== "full") errs.push("privacy must be hash_only or full");
   if ((o.prompt_tokens as number) < 1 || (o.output_tokens as number) < 0) errs.push("token counts out of range");
@@ -109,6 +126,7 @@ export async function verifyL1(r: unknown, keys: TrustedKey[]): Promise<Result> 
 }
 
 export async function verifyL2(r: Receipt, logText: string): Promise<Result> {
+  if (r.receipt_version === R6_DRAFT) return verifyL2V2(r, logText);
   let d;
   try { d = await logDigests(logText); } catch (e) { return result("L2", [`log parse error: ${(e as Error).message}`]); }
   const errs: string[] = [];
@@ -116,6 +134,18 @@ export async function verifyL2(r: Receipt, logText: string): Promise<Result> {
   const want = Number(r.prompt_tokens ?? 0) + Number(r.output_tokens ?? 0);
   if (d.positions !== want) errs.push(`log covers ${d.positions} positions, receipt says ${want}`);
   return result("L2", errs, { positions: d.positions, checked: ["chain_digest", "positions"] });
+}
+
+// r6-draft: the receipt's log_chain must equal the CHAIN recomputed from its format v2 log, and the log must
+// cover prompt_tokens + output_tokens positions.
+async function verifyL2V2(r: Receipt, logText: string): Promise<Result> {
+  const fmt = checkFormat(r);
+  if (fmt.length) return result("L2", fmt);
+  const d = await logDigestsV2(logText), errs = [...d.errors];
+  if (d.chain !== r.log_chain) errs.push(`log_chain mismatch: receipt ${String(r.log_chain)}, log ${d.chain}`);
+  const want = Number(r.prompt_tokens) + Number(r.output_tokens);
+  if (d.positions !== want) errs.push(`log covers ${d.positions} positions, receipt says ${want}`);
+  return result("L2", errs, { positions: d.positions, checked: ["log_chain", "positions"] });
 }
 
 export interface Disclosure { messages?: unknown; outputIds?: number[]; outputText?: string; salt?: Uint8Array | null }

@@ -12,7 +12,7 @@ import { VERSION } from "./version.js";
 export const TRACE_FORMAT = "idemcore-trace/r1";
 const SIG_DOMAIN = utf8("idemcore-trace/r1\n");
 // Receipt fields compared between a recorded answer and its replay, by r2 name; r1 receipts are read via receiptField.
-const SAME = ["model_id", "weights_hash", "decoding", "variant", "prompt_tokens", "output_tokens", "chain_digest", "chain_check", "finish_reason"];
+const SAME = ["model_id", "weights_hash", "decoding", "variant", "prompt_tokens", "output_tokens", "chain_digest", "chain_check", "log_chain", "finish_reason"];
 const ENV = ["engine_build", "engine_version"];
 const rf = (r: Record<string, unknown>, name: string) => receiptField(r, name);
 const rn = (_r: Record<string, unknown>, name: string) => name;
