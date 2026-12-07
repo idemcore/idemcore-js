@@ -3,13 +3,13 @@
   "format": "idemcore-trace/r1",
   "session_id": "ses_000000000000000000000002",
   "created_at": "2026-11-01T00:00:00.000Z",
-  "sdk": "idemcore-js/0.3.1",
+  "sdk": "idemcore-js/0.3.2",
   "meta_json": "{\"fixture\":\"js\",\"unicode\":\"Hà Nội ✓\"}",
   "genesis": "e7990e02615f09bdcc30d41884d375791ac902862df2338cbdb5c5c644245f5a",
   "head": "5a307c432de0b04b5c6ca8473f48b8fa9c47304b12cb59a7d3f11eb1b1c8c9c3",
   "step_count": 5
  },
- "manifest_hash": "9d24758ec4fd76f7a84704a1793e60919cd8490b70e8098fdc44307cd005c5e7",
+ "manifest_hash": "4d3345ec3bc63605337d259c13d337c6dfcf0f2e31c2b8462278f6d0d4639a22",
  "steps": [
   {
    "index": 0,

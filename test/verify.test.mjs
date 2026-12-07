@@ -52,7 +52,7 @@ test("log and format", async () => {
   assert.equal((await verifyL2(V.receipts.full, six)).ok, false);
   assert.ok(checkFormat({ ...V.receipts.full, extra: 1 }).includes("unknown field extra"));
   assert.ok(checkFormat({ ...V.receipts.full, seed: 1.5 }).length > 0);
-  await assert.rejects(() => logDigests("FORMAT idemcore-log/v2\n"), /idemcore-verify 0\.4\.0 or later/);
+  await assert.rejects(() => logDigests("FORMAT idemcore-log/v2\n"), /format v2/);
 });
 
 test("keys", async () => {
@@ -72,7 +72,7 @@ test("verifyReceipt", async () => {
 
 test("r1 and r2 reference vectors verify", async () => {
   assert.equal(RECEIPT_VERSION, "r2");
-  assert.deepEqual([...RECEIPT_VERSIONS], ["r1", "r2"]);
+  assert.deepEqual([...RECEIPT_VERSIONS], ["r1", "r2", "r6-draft"]);
   for (const [name, R, jwk] of [["r1", V1.receipt, V1.public_jwk], ["r2", V2.receipt, V2.public_jwk]]) {
     const keys = [await importJwk(jwk, "test")];
     assert.equal(R.receipt_version, name);

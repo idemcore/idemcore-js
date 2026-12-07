@@ -32,8 +32,7 @@ export const normalizeText = (s: string): string => s.normalize("NFC").replace(W
 export const textHash = (text: string, salt: Uint8Array) => taggedHash("text", salt, utf8(normalizeText(text)));
 
 /** One position of the public token log (`idemcore-log/r1-public`): `pi j h hc`.
- * Format v2 logs (`FORMAT idemcore-log/v2`) are checked with the open verifier
- * `idemcore-verify` 0.4.0 or later. */
+ * Format v2 logs (`FORMAT idemcore-log/v2`) are parsed by `parseLogV2`. */
 export interface LogLine { pi: bigint; j: bigint; h: bigint; hc: bigint }
 
 export function parseLog(text: string): { lines: LogLine[]; all: string | null } {
@@ -44,7 +43,7 @@ export function parseLog(text: string): { lines: LogLine[]; all: string | null }
     if (!s || s.startsWith("#")) return;
     const f = s.split(/\s+/);
     if (f[0] === "FORMAT")
-      throw new Error("format v2 log: check it with idemcore-verify 0.4.0 or later (this receipt format commits to the earlier log format)");
+      throw new Error("format v2 log: this receipt format commits to the earlier log format; format v2 logs go with r6-draft receipts");
     if (f[0] === "ALL") {
       if (f.length !== 2 || !/^[0-9a-fA-F]{1,16}$/.test(f[1])) throw new Error(`log line ${n + 1}: malformed ALL line`);
       all = f[1].toLowerCase(); return;
@@ -69,4 +68,68 @@ export async function chainDigest(lines: LogLine[]): Promise<string> {
 export async function logDigests(text: string) {
   const p = parseLog(text);
   return { positions: p.lines.length, chain_digest: await chainDigest(p.lines), all_line: p.all };
+}
+
+// ---- Log format v2 (`idemcore-log/v2`), as specified by the open verifier (SPEC.md in idemcore-verifier) ----
+export const LOG_V2 = "idemcore-log/v2";
+const DEC = /^(0|[1-9][0-9]*)$/, HEX64L = /^[0-9a-f]{64}$/;
+
+/** One position line of a format v2 log: `pi j h hc`, with h and hc 64 lowercase hex (SHA-256). */
+export interface LogLineV2 { pi: bigint; j: bigint; h: string; hc: string }
+
+/** Parse a single-stream format v2 log. Mirrors the open verifier: canonical lines, one FORMAT line first,
+ * one CHAIN line last, no duplicate (pi, j). Returns the errors found (an empty list means well formed). */
+export function parseLogV2(text: string): { lines: LogLineV2[]; chain: string | null; errors: string[] } {
+  const errors: string[] = [], lines: LogLineV2[] = [], seen = new Set<string>();
+  let chain: string | null = null, fmt = false;
+  text.split("\n").forEach((raw0, i) => {
+    const n = i + 1;
+    let raw = raw0;
+    if (raw.endsWith("\r")) { errors.push(`line ${n}: CRLF line ending (lines end in LF)`); raw = raw.slice(0, -1); }
+    if (raw === "" || raw.startsWith("#")) return;
+    if (raw !== raw.trim() || raw.includes("  ") || raw.includes("\t"))
+      errors.push(`line ${n}: not in canonical form (single spaces, no leading/trailing space)`);
+    const f = raw.trim().split(/\s+/);
+    if (f[0] === "FORMAT") {
+      if (fmt) errors.push(`line ${n}: second FORMAT line`);
+      else if (lines.length) errors.push(`line ${n}: FORMAT line after position lines`);
+      else if (f.length !== 2 || f[1] !== LOG_V2) errors.push(`line ${n}: unsupported format ${f.slice(1).join(" ")}`);
+      fmt = true; return;
+    }
+    if (!fmt && !lines.length) { errors.push("not a format v2 log (no 'FORMAT idemcore-log/v2' line)"); fmt = true; }
+    if (f[0] === "CHAIN") {
+      if (chain !== null) errors.push(`line ${n}: second CHAIN line`);
+      else if (f.length !== 2 || !HEX64L.test(f[1])) errors.push(`line ${n}: malformed CHAIN line`);
+      else chain = f[1];
+      return;
+    }
+    if (f[0] === "ALL" || f[0] === "SEAL") { errors.push(`line ${n}: ${f[0]} lines are not valid in a format v2 log`); return; }
+    if (!/^[0-9]/.test(f[0])) return; // reserved keyword line
+    if (chain !== null) errors.push(`line ${n}: position line after CHAIN`);
+    if (f.length !== 4) { errors.push(`line ${n}: expected 4 fields '<pi> <j> <h> <hc>', got ${f.length}`); return; }
+    if (!DEC.test(f[0]) || !DEC.test(f[1])) { errors.push(`line ${n}: pi and j must be decimal without leading zeros`); return; }
+    if (!HEX64L.test(f[2]) || !HEX64L.test(f[3])) { errors.push(`line ${n}: h and hc must be 64 lowercase hex digits`); return; }
+    const ln: LogLineV2 = { pi: BigInt(f[0]), j: BigInt(f[1]), h: f[2], hc: f[3] };
+    const key = `${f[0]} ${f[1]}`;
+    if (seen.has(key)) errors.push(`line ${n}: duplicate position (pi ${f[0]}, j ${f[1]})`);
+    seen.add(key);
+    lines.push(ln);
+  });
+  if (!fmt) errors.push("not a format v2 log (no 'FORMAT idemcore-log/v2' line)");
+  if (chain === null) errors.push("no CHAIN line");
+  return { lines, chain, errors };
+}
+
+/** CHAIN of a format v2 log: SHA-256("idemcore-log/v2\n" || L1 || ... || Ln), Li the canonical position lines with their LF. */
+export async function chainV2(lines: LogLineV2[]): Promise<string> {
+  return hex(await sha256(utf8(LOG_V2 + "\n" + lines.map((l) => `${l.pi} ${l.j} ${l.h} ${l.hc}\n`).join(""))));
+}
+
+/** Parse a format v2 log and recompute its CHAIN. `errors` holds parse errors and a CHAIN line that disagrees with the recomputed value. */
+export async function logDigestsV2(text: string) {
+  const p = parseLogV2(text), errors = [...p.errors];
+  const chain = await chainV2(p.lines);
+  if (p.chain !== null && p.chain !== chain) errors.push(`CHAIN mismatch: file says ${p.chain}, recomputed ${chain}`);
+  if (!p.lines.length) errors.push("no position lines");
+  return { positions: p.lines.length, chain, claimed_chain: p.chain, errors };
 }

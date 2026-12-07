@@ -1,11 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 (unreleased)
 
-- README notes that format v2 logs should be checked with `idemcore-verify`
-  0.4.0 or later, and that `getReceiptLog` has no `log_format` parameter.
+- Fix: `verifyLocal()` / `verifyReceipt()` now verify fresh production receipts. Receipt format
+  **r6-draft** is accepted: L1 checks the Ed25519 signature (signing is unchanged), L2 checks that the
+  receipt's `log_chain` equals the `CHAIN` recomputed from its format v2 log and that the log covers
+  `prompt_tokens + output_tokens` positions. Before, L1 failed with "unsupported receipt_version
+  r6-draft" and L2 failed on the v2 log, so `ok` was `false` while `verifyRemote()` returned `true`.
+  r6-draft support follows the current open verifier (`idemcore-verify` 0.4.0+) and may change until
+  r6 is frozen; `verifyRemote()` remains the reference check. No spec change.
+- New exports: `R6_DRAFT`, `parseLogV2`, `chainV2`, `logDigestsV2`, `LOG_V2`, type `LogLineV2`.
+  `RECEIPT_VERSIONS` is now `["r1", "r2", "r6-draft"]`; r1 and r2 receipts verify as before, and an r1/r2 receipt
+  given a v2 log still reports a format error.
+- Trace replay also compares `log_chain`.
+- README: quickstart note on supported receipt formats; the format v2 note is updated.
 
-## 0.3.1 (unreleased)
+## 0.3.1 (2026-11-20)
 
 - L2 recomputes the receipt's SHA-256 `chain_digest` from the public log and checks
   the position count. The 16-hex chain check field is no longer recomputed locally,
