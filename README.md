@@ -1,16 +1,22 @@
 # @idemcore/sdk
 
 JavaScript / TypeScript client for the [Idemcore](https://idemcore.net) API. Every chat
-answer comes with a signed receipt, and this package can check that receipt locally.
+answer comes with a signed receipt. This package checks r1 and r2 receipts locally.
+Current production receipts (`r6-draft`) should be checked with `verifyRemote()` or
+the open verifier `idemcore-verify` until the r6 spec is frozen.
 
 * Chat completions (plain or streaming) that return the answer text **and** its receipt id.
 * Fetch a receipt and its public token log.
-* Verify receipts locally: Ed25519 signature (L1), token-log chain (L2), and your
-  prompt / answer against the receipt's salted commitments (disclosure).
+* Verify r1 and r2 receipts locally: Ed25519 signature (L1), token-log chain (L2),
+  and your prompt / answer against the receipt's salted commitments (disclosure).
+  For an `r6-draft` receipt or a format v2 log, `verifyLocal()` returns `ok: false`
+  and tells you to use `verifyRemote()` or `idemcore-verify`.
 * Server-side checks: remote verify, replay on an independent build (L3), audit export.
 * Zero dependencies, `fetch` + WebCrypto only. ESM with TypeScript types.
   Node 18+, Deno, Bun, Cloudflare Workers and other edge runtimes.
-  To check format v2 logs, use the open verifier `idemcore-verify` (0.4.0 or later).
+  To check format v2 logs or an `r6-draft` receipt, use `verifyRemote()` or the
+  open verifier `idemcore-verify` (0.4.0 or later; r6 receipt checks are in
+  verifier revision `dac3f6d` and later, and are still draft).
 
 Decoding is greedy: **temperature is fixed at 0**. Any other temperature throws
 `InvalidRequestError` before a request is made.
@@ -49,16 +55,24 @@ const r = await client.chat("Name the three primary colours.", { model, maxToken
 console.log(r.text);
 console.log(r.receiptId);            // rcpt_...
 
-// Verify on this machine: signature, token-log chain, and that the receipt
-// commits to exactly this prompt and this answer.
-const v = await client.verifyLocal(r);
+// Current production receipts are r6-draft and commit to a format v2 log.
+// verifyLocal() covers r1 and r2 only — the r6 receipt spec is not frozen.
+// Use verifyRemote() for a fresh production receipt (or check it offline
+// with the open verifier idemcore-verify).
+const v = await client.verifyRemote(r.receipt, {
+  messages: r.messages, salt: r.salt, outputTokenIds: r.outputTokenIds,
+});
 console.log(v.ok);                   // true
-console.log(v.levels);               // { L1, L2, disclosure }
 ```
 
 `r.receipt` is the full signed receipt and `r.salt` the base64url salt of a
 `hash_only` receipt (the default privacy mode). Anyone with the salt and the text can
 check the commitments, so store the salt with the conversation.
+
+`verifyLocal()` and `verifyReceipt()` still check r1 and r2 receipts on this machine
+(signature, token-log chain, and disclosure). On an r6-draft receipt or a format v2
+log they return `ok: false` with an error that points you to `verifyRemote()` or
+`idemcore-verify`.
 
 ### Streaming
 
@@ -92,6 +106,9 @@ import { verifyReceipt } from "@idemcore/sdk";
 
 const res = await verifyReceipt(receipt, { logText, messages, salt, outputTokenIds });
 ```
+
+This offline path covers r1 and r2 receipts. It does not locally verify `r6-draft`
+or format v2 logs (the r6 spec is not frozen).
 
 The production receipt-signing public key is bundled (`DEFAULT_TRUSTED_KEYS`); pass
 `keys: await client.keys()` to use the live key set instead.

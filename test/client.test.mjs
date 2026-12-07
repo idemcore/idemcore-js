@@ -1,9 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Idemcore, AuthenticationError, InvalidRequestError, NotFoundError, RateLimitError,
   InsufficientQuotaError, ServiceUnavailableError } from "../dist/index.js";
 import { KEY, V, mock } from "./mock.mjs";
 
+const _dir = dirname(fileURLToPath(import.meta.url));
 const setup = () => { const m = mock(); return { m, c: new Idemcore({ apiKey: KEY, baseURL: "https://api.test/v1", fetch: m.fetch, maxRetries: 1 }) }; };
 const last = (m) => m.state.requests.at(-1);
 
@@ -137,4 +141,16 @@ test("stream error event", async () => {
 test("live /health smoke (IDEMCORE_LIVE=1)", { skip: process.env.IDEMCORE_LIVE !== "1" }, async () => {
   const h = await new Idemcore({ apiKey: "" }).health();
   assert.equal(h.ok, true);
+});
+
+test("verifyLocal on r6-draft returns unsupported and points to verifyRemote", async () => {
+  const { c } = setup();
+  const receipt = JSON.parse(readFileSync(join(_dir, "fixtures/r6_draft_receipt.json"), "utf8"));
+  const r = await c.chat(V.messages);
+  r.receipt = receipt;
+  const res = await c.verifyLocal(r, { keys: V.keys, fetchLog: false });
+  assert.equal(res.ok, false);
+  assert.match(res.levels.L1.errors[0], /unsupported receipt_version r6-draft/);
+  assert.match(res.levels.L1.errors[0], /verifyRemote/);
+  assert.equal(res.levels.L2, undefined);
 });

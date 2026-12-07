@@ -61,7 +61,9 @@ export function signingPayload(r: Receipt): Uint8Array {
 export function checkFormat(r: unknown): string[] {
   if (typeof r !== "object" || r === null || Array.isArray(r)) return ["receipt is not an object"];
   const o = r as Record<string, unknown>, errs: string[] = [];
-  if (!RECEIPT_VERSIONS.includes(o.receipt_version as string)) return [`unsupported receipt_version ${String(o.receipt_version)}`];
+  if (!RECEIPT_VERSIONS.includes(o.receipt_version as string)) {
+    return [`unsupported receipt_version ${String(o.receipt_version)}; this SDK's local verification covers r1 and r2. Use verifyRemote() or idemcore-verify`];
+  }
   const REQUIRED = o.receipt_version === "r2" ? REQUIRED_R2 : REQUIRED_R1, CHK = chainCheckField(o);
   for (const [k, t] of Object.entries(REQUIRED)) {
     if (!(k in o))

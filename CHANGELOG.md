@@ -2,8 +2,18 @@
 
 ## Unreleased
 
-- README notes that format v2 logs should be checked with `idemcore-verify`
-  0.4.0 or later, and that `getReceiptLog` has no `log_format` parameter.
+## 0.3.2 (unreleased)
+
+- `verifyLocal()` / `verifyReceipt()` return a clear unsupported result for
+  `r6-draft` receipts and format v2 logs, pointing callers to `verifyRemote()`
+  or the open verifier `idemcore-verify`. The r6 receipt spec is not frozen, so
+  this SDK still verifies r1 and r2 locally only.
+- README quickstart no longer claims `verifyLocal()` returns `ok: true` on a
+  current production chat receipt; it uses `verifyRemote()` and notes the
+  r6-draft limitation.
+- README already noted (on main, unpublished) that format v2 logs should be
+  checked with `idemcore-verify` 0.4.0 or later, and that `getReceiptLog` has
+  no `log_format` parameter.
 
 ## 0.3.1 (unreleased)
 

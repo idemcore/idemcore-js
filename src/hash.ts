@@ -44,7 +44,7 @@ export function parseLog(text: string): { lines: LogLine[]; all: string | null }
     if (!s || s.startsWith("#")) return;
     const f = s.split(/\s+/);
     if (f[0] === "FORMAT")
-      throw new Error("format v2 log: check it with idemcore-verify 0.4.0 or later (this receipt format commits to the earlier log format)");
+      throw new Error("unsupported log format v2; this SDK's local verification covers the earlier public log format. Use verifyRemote() or idemcore-verify 0.4.0 or later");
     if (f[0] === "ALL") {
       if (f.length !== 2 || !/^[0-9a-fA-F]{1,16}$/.test(f[1])) throw new Error(`log line ${n + 1}: malformed ALL line`);
       all = f[1].toLowerCase(); return;

@@ -91,3 +91,19 @@ test("r1 and r2 reference vectors verify", async () => {
   assert.equal(receiptField(r, "variant"), r.variant);
   assert.equal(receiptField(r, "engine_version"), r.engine_version);
 });
+
+test("r6-draft and format v2 are unsupported locally; use verifyRemote", async () => {
+  const r6 = JSON.parse(readFileSync(join(_dir, "fixtures/r6_draft_receipt.json"), "utf8"));
+  const v2 = readFileSync(join(_dir, "fixtures/r6_draft_log_v2_stub.log"), "utf8");
+  const fmt = checkFormat(r6);
+  assert.ok(fmt.some((e) => e.includes("unsupported receipt_version r6-draft")));
+  assert.ok(fmt.some((e) => e.includes("verifyRemote") && e.includes("idemcore-verify")));
+  await assert.rejects(() => logDigests(v2), /unsupported log format v2/);
+  await assert.rejects(() => logDigests(v2), /verifyRemote\(\) or idemcore-verify 0\.4\.0 or later/);
+  const res = await verifyReceipt(r6, { logText: v2 });
+  assert.equal(res.ok, false);
+  assert.match(res.levels.L1.errors[0], /unsupported receipt_version r6-draft/);
+  assert.match(res.levels.L1.errors[0], /verifyRemote/);
+  assert.match(res.levels.L2.errors[0], /unsupported log format v2/);
+  assert.match(res.levels.L2.errors[0], /verifyRemote/);
+});
