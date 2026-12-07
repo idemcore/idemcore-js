@@ -7,6 +7,7 @@ const r = await client.chat("Name the three primary colours. One line.", { model
 console.log(r.text);
 console.log(r.receiptId);
 
-const { messages, salt, outputTokenIds } = r;
-const v = await client.verifyRemote(r.receipt, { messages, salt, outputTokenIds });
-console.log("receipt verified:", v.ok);
+// Verify on this machine: signature, token-log chain, prompt/answer commitments.
+const v = await client.verifyLocal(r);
+const levels = Object.entries(v.levels).map(([k, l]) => `${k}=${l.ok}`).join(" ");
+console.log("verifyLocal ok:", v.ok, levels);

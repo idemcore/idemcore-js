@@ -17,7 +17,7 @@ Enter
 Sleep 1s
 Show
 
-Type "npm install @idemcore/sdk"
+Type "npm install @idemcore/sdk@0.3.2"
 Enter
 Wait+Screen /packages in/
 Sleep 400ms
@@ -26,5 +26,5 @@ Enter
 Sleep 2s
 Type "node quickstart.mjs"
 Enter
-Wait+Screen@90s /receipt verified: (true|false)/
+Wait+Screen@90s /verifyLocal ok: (true|false)/
 Sleep 2.5s
