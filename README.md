@@ -1,5 +1,7 @@
 # @idemcore/sdk
 
+![Install @idemcore/sdk, run the quickstart, get an answer with a signed receipt and verify it](docs/assets/demo.gif)
+
 JavaScript / TypeScript client for the [Idemcore](https://idemcore.net) API. Every chat
 answer comes with a signed receipt, and this package can check that receipt locally.
 
