@@ -4,14 +4,43 @@ import type { Receipt } from "./receipt.js";
 import { verifyReceipt, type VerificationResult } from "./verify.js";
 import { VERSION } from "./version.js";
 
+/** Contents of a service-account key file (`idemcore service-accounts keys create SA --output-file FILE`). */
+export interface ServiceAccountKey { type: "idemcore_service_account"; version: 1; service_account_id: string; key: string; key_id?: string; org_id?: string; base_url?: string }
+const SA_KEY_RE = /^idsa_[A-Za-z0-9_-]{43}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function checkSaKey(v: unknown, where: string): ServiceAccountKey {
+  const k = v as Partial<ServiceAccountKey> | null;
+  if (!k || k.type !== "idemcore_service_account" || k.version !== 1 || typeof k.key !== "string" || !SA_KEY_RE.test(k.key) || typeof k.service_account_id !== "string" || !UUID_RE.test(k.service_account_id))
+    throw new AuthenticationError(where + " is not an Idemcore service-account key file (type idemcore_service_account, version 1)", { type: "authentication_error" });
+  return k as ServiceAccountKey;
+}
+type Cred = { kind: "api_key" | "access_token"; token: string } | { kind: "service_account"; sa: ServiceAccountKey } | { kind: "file"; path: string } | { kind: "none" };
+/** Node only: reads a key file without making bundlers pull in node:fs for browser builds. */
+async function readKeyFile(path: string): Promise<unknown> {
+  const spec = "node:fs/promises";
+  let text: string;
+  try { const fs = (await import(/* @vite-ignore */ /* webpackIgnore: true */ spec)) as { readFile: (p: string, e: string) => Promise<string> }; text = await fs.readFile(path, "utf8"); }
+  catch (e) { throw new AuthenticationError("cannot read the credentials file " + path + ": " + ((e as Error)?.message ?? e), { type: "authentication_error" }); }
+  try { return JSON.parse(text); } catch { throw new AuthenticationError(path + " is not JSON", { type: "authentication_error" }); }
+}
+
 export type Role = "system" | "user" | "assistant";
 export interface Message { role: Role; content: string }
 export type Privacy = "hash_only" | "full";
 export interface Usage { prompt_tokens: number; completion_tokens: number; total_tokens: number }
 
 export interface ClientOptions {
-  /** Defaults to the IDEMCORE_API_KEY environment variable (where one exists). */
+  /** An API key (ick_…). When no credential option is passed, the environment is read in this order:
+   *  IDEMCORE_ACCESS_TOKEN (alias IDEMCORE_TOKEN), IDEMCORE_API_KEY, IDEMCORE_CREDENTIALS_FILE (Node), the same order as the CLI. */
   apiKey?: string;
+  /** A ready access token (idt_…), for example from `idemcore auth print-access-token` in CI. It is not refreshed. */
+  accessToken?: string;
+  /** A parsed service-account key file. The client exchanges it for short-lived access tokens (client credentials) and renews them. */
+  serviceAccountKey?: ServiceAccountKey;
+  /** Path to a credentials file (Node only): a service-account key file or an API key file (type idemcore_api_key). */
+  keyFile?: string;
+  /** Scopes to request for service-account tokens (default: the account's own scopes). */
+  scopes?: string[];
   /** Defaults to IDEMCORE_BASE_URL or https://api.idemcore.net. A trailing /v1 is accepted. */
   baseURL?: string;
   /** Per-request timeout in ms (default 120000). */
@@ -55,6 +84,19 @@ export interface StreamChunk { delta: string; finishReason: string | null; raw: 
 export interface ReceiptLog { receiptId: string; receipt: Receipt; logFormat: string; logText: string }
 
 const RID = /^rcpt_[0-9a-f]{24}$/;
+function credFrom(o: ClientOptions): Cred {
+  if (o.apiKey !== undefined) return o.apiKey ? { kind: "api_key", token: o.apiKey } : { kind: "none" };
+  if (o.accessToken) return { kind: "access_token", token: o.accessToken };
+  if (o.serviceAccountKey) return { kind: "service_account", sa: checkSaKey(o.serviceAccountKey, "serviceAccountKey") };
+  if (o.keyFile) return { kind: "file", path: o.keyFile };
+  const t = (env("IDEMCORE_ACCESS_TOKEN") ?? env("IDEMCORE_TOKEN") ?? "").trim();
+  if (t) return { kind: "access_token", token: t };
+  const k = env("IDEMCORE_API_KEY");
+  if (k) return { kind: "api_key", token: k };
+  const f = env("IDEMCORE_CREDENTIALS_FILE");
+  if (f) return { kind: "file", path: f };
+  return { kind: "none" };
+}
 const env = (k: string): string | undefined =>
   (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k];
 
@@ -86,12 +128,15 @@ export class Idemcore {
   readonly baseURL: string;
   readonly timeout: number;
   readonly maxRetries: number;
-  #apiKey: string;
+  #cred: Cred;
+  #scopes?: string[];
+  #sa?: { token: string; exp: number };
   #fetch: typeof fetch;
   #headers: Record<string, string>;
 
   constructor(opts: ClientOptions = {}) {
-    this.#apiKey = opts.apiKey ?? env("IDEMCORE_API_KEY") ?? "";
+    this.#cred = credFrom(opts);
+    this.#scopes = opts.scopes;
     this.baseURL = (opts.baseURL ?? env("IDEMCORE_BASE_URL") ?? "https://api.idemcore.net").replace(/\/+$/, "").replace(/\/v1$/, "");
     this.timeout = opts.timeout ?? 120_000;
     this.maxRetries = opts.maxRetries ?? 2;
@@ -101,14 +146,40 @@ export class Idemcore {
     this.#headers = opts.headers ?? {};
   }
 
-  toJSON() { return { baseURL: this.baseURL, apiKey: this.#apiKey ? "set" : "missing" }; }
+  toJSON() { return { baseURL: this.baseURL, apiKey: this.#cred.kind === "api_key" ? "set" : "missing", credential: this.#cred.kind === "none" ? "missing" : this.#cred.kind }; }
+
+  /** Bearer value for the next request. Service-account tokens are minted on demand and reused until a minute before expiry. */
+  async #bearer(force = false): Promise<string> {
+    if (this.#cred.kind === "file") {
+      const v = (await readKeyFile(this.#cred.path)) as { type?: string; key?: string } | null;
+      if (v?.type === "idemcore_api_key" && typeof v.key === "string") this.#cred = { kind: "api_key", token: v.key };
+      else this.#cred = { kind: "service_account", sa: checkSaKey(v, this.#cred.path) };
+    }
+    const c = this.#cred;
+    if (c.kind === "none") throw new AuthenticationError("no credentials: pass apiKey, accessToken, serviceAccountKey or keyFile, or set IDEMCORE_ACCESS_TOKEN, IDEMCORE_API_KEY or IDEMCORE_CREDENTIALS_FILE", { type: "authentication_error" });
+    if (c.kind !== "service_account") return c.token;
+    if (!force && this.#sa && Date.now() < this.#sa.exp - 60_000) return this.#sa.token;
+    const form = new URLSearchParams({ grant_type: "client_credentials", client_id: "sa:" + c.sa.service_account_id, client_secret: c.sa.key, ...(this.#scopes?.length ? { scope: this.#scopes.join(" ") } : {}) });
+    let res: Response;
+    try { res = await this.#fetch(this.baseURL + "/v1/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", "X-Idemcore-Client": "idemcore-js/" + VERSION }, body: form.toString() }); }
+    catch (e) { throw new APIConnectionError("connection failed: " + ((e as Error)?.message ?? e), { type: "connection_error" }); }
+    let body: { access_token?: string; expires_in?: number; error?: unknown; error_description?: string } | null = null;
+    try { body = await res.json(); } catch { /* not JSON */ }
+    if (!res.ok || !body?.access_token) {
+      if (res.status === 400 || res.status === 401) throw new AuthenticationError("service-account sign-in failed: " + (body?.error_description ?? (typeof body?.error === "string" ? body.error : "HTTP " + res.status)), { type: "authentication_error", status: res.status });
+      throw errorFrom(res.status, body, headerObj(res.headers));
+    }
+    this.#sa = { token: body.access_token, exp: Date.now() + (Number(body.expires_in) || 300) * 1000 };
+    return this.#sa.token;
+  }
 
   async #raw(method: "GET" | "POST", path: string, body?: unknown, auth = true, signal?: AbortSignal): Promise<Response> {
-    if (auth && !this.#apiKey) throw new AuthenticationError("no API key: pass apiKey or set IDEMCORE_API_KEY", { type: "authentication_error" });
+    let bearer = auth ? await this.#bearer() : "";
+    let renewed = false;
     const headers: Record<string, string> = { Accept: "application/json", ...this.#headers };
     // Browsers forbid setting User-Agent; send a separate client header instead.
     headers["X-Idemcore-Client"] = `idemcore-js/${VERSION}`;
-    if (auth) headers.Authorization = `Bearer ${this.#apiKey}`;
+    if (auth) headers.Authorization = "Bearer " + bearer;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const tries = method === "GET" ? this.maxRetries + 1 : 1;
     for (let attempt = 1; ; attempt++) {
@@ -131,6 +202,9 @@ export class Idemcore {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
       if (res.ok) return res;
+      if (res.status === 401 && auth && this.#cred.kind === "service_account" && !renewed) {   // token revoked or expired early: mint once more
+        renewed = true; bearer = await this.#bearer(true); headers.Authorization = "Bearer " + bearer; attempt--; continue;
+      }
       const h = headerObj(res.headers);
       let payload: unknown = null;
       try { payload = await res.json(); } catch { /* not JSON */ }
