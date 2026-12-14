@@ -1,4 +1,5 @@
 export { Idemcore, ChatStream } from "./client.js";
+export type { ServiceAccountKey } from "./client.js";
 export type { ChatOptions, ChatResult, ClientOptions, Message, Privacy, ReceiptLog, Role, StreamChunk, Usage } from "./client.js";
 export * from "./errors.js";
 export { verifyReceipt, loadKeys } from "./verify.js";

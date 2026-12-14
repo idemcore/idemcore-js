@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.3.2 (unreleased)
+## 0.3.3
+
+- Auth: `accessToken` (or `IDEMCORE_ACCESS_TOKEN` / `IDEMCORE_TOKEN`), `serviceAccountKey`, `keyFile` (or
+  `IDEMCORE_CREDENTIALS_FILE`, Node) and `scopes` options. Service-account keys are exchanged for short-lived
+  access tokens with OAuth client credentials, reused until a minute before expiry and renewed once on 401.
+  The environment is read in the CLI's order (access token, API key, credentials file). Keys and tokens are
+  never serialised (`toJSON` shows only the credential kind).
+- New export: type `ServiceAccountKey`.
+
+## 0.3.2
 
 - Fix: `verifyLocal()` / `verifyReceipt()` now verify fresh production receipts. Receipt format
   **r6-draft** is accepted: L1 checks the Ed25519 signature (signing is unchanged), L2 checks that the

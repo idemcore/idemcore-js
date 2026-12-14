@@ -38,6 +38,20 @@ default `https://api.idemcore.net`). Elsewhere pass `new Idemcore({ apiKey })`.
 Keep keys on the server: the API does not accept browser calls from other sites (CORS),
 so call it from your backend or a Worker.
 
+### Other credentials (CI, bots, service accounts)
+
+```js
+new Idemcore({ accessToken: process.env.CI_IDEMCORE_TOKEN });          // a ready idt_ token, not refreshed
+new Idemcore({ keyFile: "./sa-key.json", scopes: ["chat"] });          // Node: service-account key file
+new Idemcore({ serviceAccountKey: JSON.parse(keyJson) });              // a parsed key file (any runtime)
+```
+
+With no credential option the client reads, in the same order as the CLI: `IDEMCORE_ACCESS_TOKEN`
+(alias `IDEMCORE_TOKEN`), `IDEMCORE_API_KEY`, then `IDEMCORE_CREDENTIALS_FILE` (Node; a service-account or
+API key file). Service-account keys are exchanged for short-lived access tokens (OAuth client credentials) that
+are reused until a minute before they expire and renewed once if the API answers 401. Create a key with
+`idemcore service-accounts keys create SA --output-file sa-key.json`.
+
 ## Quickstart
 
 ```ts
