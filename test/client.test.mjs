@@ -187,7 +187,7 @@ const client403 = (message, type, headers) => new Idemcore({ apiKey: KEY, baseUR
 
 test("403 message that already names the scope is left alone", async () => {
   await assert.rejects(client403("missing scope receipts:read").getReceipt(RID), (e) => e.message === "missing scope receipts:read");
-  await assert.rejects(client403("token lacks audit:export.").auditExport(), (e) => e.message === "token lacks audit:export.");
+  await assert.rejects(client403("token lacks audit:export, sorry").auditExport(), (e) => e.message === "token lacks audit:export, sorry");
   await assert.rejects(client403("this key needs chat").chat("hi"), (e) => e.message === "this key needs chat");
 });
 
@@ -360,4 +360,12 @@ test("chatStream.receiptId is empty before iteration and the header value after"
   const noHeader = c.chatStream("hello");
   for await (const _ of noHeader) { /* drain */ }
   assert.equal(noHeader.receiptId, "");
+});
+
+// ---- D2: the scope counts as named only as a whole token (no letter, digit, "_", ":", "." or "-" next to it) ----
+test("D2: a scope name with a neighbouring letter, digit, underscore, colon, dot or hyphen does not count", async () => {
+  for (const m of ["needs receipts:read:all", "needs xreceipts:read", "receipts:read_only", "receipts:read-all", "receipts:read.v2", "receipts:readx", "token lacks receipts:read."])
+    await assert.rejects(client403(m).getReceipt(RID), (e) => e.message === m + hint("receipts:read"), m);
+  for (const m of ["receipts:read", "(receipts:read)", "scope receipts:read, please", "x receipts:read; y", "needs receipts:read"])
+    await assert.rejects(client403(m).getReceipt(RID), (e) => e.message === m, m);
 });

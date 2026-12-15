@@ -13,10 +13,10 @@ function neededScope(method: string, path: string): string | null {
   if (method === "POST" && p.startsWith("/v1/chat/completions")) return "chat";
   return null;
 }
-/** Add the needed scope to a 403 message, unless the message already names it (as a whole word). */
+/** Add the needed scope to a 403 message, unless the message already names it as a whole token: no letter, digit, "_", ":", "." or "-" next to it. */
 function withScopeHint(message: string, method: string, path: string): string {
   const scope = neededScope(method, path);
-  if (!scope || new RegExp("(^|[^A-Za-z0-9_:])" + scope + "($|[^A-Za-z0-9_:])").test(message)) return message;
+  if (!scope || new RegExp("(^|[^A-Za-z0-9_:.-])" + scope + "($|[^A-Za-z0-9_:.-])").test(message)) return message;
   return message + " (this endpoint needs the " + scope + " scope; create or sign in with a key or token that has it)";
 }
 
