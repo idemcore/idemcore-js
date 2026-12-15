@@ -53,3 +53,16 @@ test("T-2 does not hide other failures: tampered note, bad signature, missing pi
   plain.steps[0].hash = "0".repeat(64);
   assert.equal((await verifyTrace(plain, { checkReceipts: false })).ok, false);
 });
+
+test("trace signature alg: only Ed25519 is accepted", async () => {
+  const { t, k } = await signedTrace();
+  assert.equal((await verifyTrace(t, { checkReceipts: false, trustedSigners: [k.kid] })).ok, true);
+  for (const alg of ["RS256", "ed25519", "ES256", "", null, 5, undefined]) {
+    const x = clone(t);
+    if (alg === undefined) delete x.signatures[0].alg; else x.signatures[0].alg = alg;
+    const v = await verifyTrace(x, { checkReceipts: false });
+    assert.equal(v.ok, false, String(alg));
+    assert.ok(v.errors.some((e) => e.includes("alg must be Ed25519")), String(alg));
+    assert.deepEqual(v.signers, [], String(alg));
+  }
+});

@@ -273,6 +273,7 @@ async function verifyTraceCore(trace: Trace, opts: VerifyTraceOptions = {}): Pro
   if (!steps.length && man.head !== man.genesis) errors.push("empty trace: head must equal genesis");
   out.steps = steps.length;
   for (const sg of trace.signatures ?? []) {
+    if (sg?.alg !== "Ed25519") { errors.push("signature " + String(sg?.kid) + ": alg must be Ed25519"); continue; }
     const kid = await checkSig(sg, String(trace.manifest_hash));
     if (kid) out.signers.push(kid); else errors.push(`signature ${String(sg?.kid)} invalid`);
   }
