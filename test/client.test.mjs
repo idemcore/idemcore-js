@@ -320,3 +320,15 @@ test("mapped statuses keep their class", async () => {
     await assert.rejects(mk(status).models(), (e) => e.constructor === Cls, String(status));
   await assert.rejects(mk(500, "server_error").models(), (e) => e.constructor === InternalServerError);
 });
+
+// ---- F16: messages given as a plain string become one user message in verifyRemote and replay ----
+test("verifyRemote and replay wrap a plain-string messages value into one user message", async () => {
+  const { m, c } = setup();
+  await c.verifyRemote(V.receipts.hash_only, { messages: "hello", salt: V.salt_b64u });
+  assert.deepEqual(last(m).body.disclosure.messages, [{ role: "user", content: "hello" }]);
+  await c.replay(RID, { messages: "hello", salt: V.salt_b64u });
+  assert.deepEqual(last(m).body.messages, [{ role: "user", content: "hello" }]);
+  const list = [{ role: "system", content: "s" }, { role: "user", content: "u" }];
+  await c.verifyRemote(V.receipts.hash_only, { messages: list });
+  assert.deepEqual(last(m).body.disclosure.messages, list);
+});

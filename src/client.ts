@@ -304,11 +304,11 @@ export class Idemcore {
   }
 
   /** POST /v1/receipts/verify: server-side L1/L2 (+ disclosure when given). */
-  verifyRemote(receipt: Receipt, opts: { logText?: string; messages?: Message[]; salt?: string | null; outputTokenIds?: number[] | null; outputText?: string } = {}) {
+  verifyRemote(receipt: Receipt, opts: { logText?: string; messages?: string | Message[]; salt?: string | null; outputTokenIds?: number[] | null; outputText?: string } = {}) {
     const b: Record<string, unknown> = { receipt };
     if (opts.logText !== undefined) b.log_text = opts.logText;
     const disc: Record<string, unknown> = {};
-    if (opts.messages) disc.messages = opts.messages;
+    if (opts.messages) disc.messages = typeof opts.messages === "string" ? [{ role: "user", content: opts.messages }] : opts.messages;
     if (opts.salt) disc.salt = opts.salt;
     if (opts.outputTokenIds) disc.output_token_ids = opts.outputTokenIds;
     if (opts.outputText !== undefined) disc.output_text = opts.outputText;
@@ -317,9 +317,9 @@ export class Idemcore {
   }
 
   /** POST /v1/receipts/replay: re-run the computation on an independent build (L3). */
-  replay(receiptId: string, opts: { messages?: Message[]; salt?: string | null; outputTokenIds?: number[] | null; build?: "main" | "alt" } = {}) {
+  replay(receiptId: string, opts: { messages?: string | Message[]; salt?: string | null; outputTokenIds?: number[] | null; build?: "main" | "alt" } = {}) {
     const b: Record<string, unknown> = { receipt_id: rid(receiptId) };
-    if (opts.messages) b.messages = opts.messages;
+    if (opts.messages) b.messages = typeof opts.messages === "string" ? [{ role: "user", content: opts.messages }] : opts.messages;
     if (opts.salt) b.salt = opts.salt;
     if (opts.outputTokenIds) b.output_token_ids = opts.outputTokenIds;
     if (opts.build) b.build = opts.build;
