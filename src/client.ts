@@ -388,11 +388,15 @@ export class ChatStream implements AsyncIterable<StreamChunk> {
   #result: ChatResult | null = null;
   #started = false;
   #done: Promise<void> | null = null;
+  #receiptId = "";
 
   constructor(start: () => Promise<Response>, messages: Message[]) {
     this.#start = start;
     this.#messages = messages;
   }
+
+  /** The receipt id, from the Idemcore-Receipt-Id response header (empty until the response has arrived, that is, until iteration starts). */
+  get receiptId(): string { return this.#receiptId; }
 
   /** The final result (available once the stream has finished). */
   get result(): ChatResult | null { return this.#result; }
@@ -402,6 +406,7 @@ export class ChatStream implements AsyncIterable<StreamChunk> {
     this.#started = true;
     const res = await this.#start();
     const headers = headerObj(res.headers);
+    this.#receiptId = headers["idemcore-receipt-id"] ?? "";
     const reader = res.body!.getReader();
     const dec = new TextDecoder();
     let buf = "", text = "", final: Record<string, any> | null = null, usage: Usage | null = null;
@@ -416,7 +421,7 @@ export class ChatStream implements AsyncIterable<StreamChunk> {
       if (c.finish_reason) final = ev;
       const delta = c.delta?.content ?? "";
       text += delta;
-      return delta || c.finish_reason ? { delta, finishReason: c.finish_reason ?? null, raw: ev } : null;
+      return { delta, finishReason: c.finish_reason ?? null, raw: ev }; // every chunk with a choice, including the opening empty-text one
     };
     try {
       for (;;) {

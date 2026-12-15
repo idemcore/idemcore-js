@@ -332,3 +332,32 @@ test("verifyRemote and replay wrap a plain-string messages value into one user m
   await c.verifyRemote(V.receipts.hash_only, { messages: list });
   assert.deepEqual(last(m).body.disclosure.messages, list);
 });
+
+// ---- F14: the stream yields every chunk as received and exposes the receipt id ----
+test("chatStream yields the opening empty-text chunk and every later chunk, in order", async () => {
+  const { c } = setup();
+  const s = c.chatStream("hello");
+  const parts = [];
+  for await (const ch of s) parts.push(ch);
+  assert.equal(parts[0].delta, "");
+  assert.equal(parts[0].finishReason, null);
+  assert.equal(parts.map((p) => p.delta).join(""), V.output_text);
+  assert.equal(parts.at(-1).finishReason, "stop");
+  assert.ok(parts.length >= 4, "opening chunk, two text chunks, final chunk");
+  assert.ok((await s.finalResult()).text === V.output_text);
+});
+test("chatStream.receiptId is empty before iteration and the header value after", async () => {
+  const { c } = setup();
+  const s = c.chatStream("hello");
+  assert.equal(s.receiptId, "");
+  const fetchWithHeader = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: async (u, init) => {
+    const r = await mock().fetch(u, init);
+    return new Response(r.body, { status: r.status, headers: { "content-type": "text/event-stream", "idemcore-receipt-id": RID } });
+  } });
+  const s2 = fetchWithHeader.chatStream("hello");
+  for await (const _ of s2) { /* drain */ }
+  assert.equal(s2.receiptId, RID);
+  const noHeader = c.chatStream("hello");
+  for await (const _ of noHeader) { /* drain */ }
+  assert.equal(noHeader.receiptId, "");
+});
