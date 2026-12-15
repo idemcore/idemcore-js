@@ -1,8 +1,10 @@
 // Trusted Ed25519 public keys (JWK) for receipt signatures.
-import { b64uDecode, hex, sha256, subtle } from "./bytes.js";
+import { b64u, b64uDecode, hex, sha256, subtle } from "./bytes.js";
 
 export interface Jwk { kty: string; crv: string; x: string; kid?: string }
-export interface TrustedKey { keyId: string; jwk: Jwk; source: string; verify(sig: Uint8Array, msg: Uint8Array): Promise<boolean> }
+export interface TrustedKey { keyId: string; jwk: Jwk; source: string; verify(sig: Uint8Array, msg: Uint8Array): Promise<boolean>;
+  /** Transition-profile warnings for this key (T-6: the key value is not canonical base64url). Absent or empty when there are none. */
+  warnings?: string[] }
 
 export async function keyIdFor(raw: Uint8Array): Promise<string> {
   return "ed25519:" + hex((await sha256(raw)).slice(0, 8));
@@ -19,10 +21,13 @@ export async function importJwk(jwk: Jwk, source: string): Promise<TrustedKey> {
   const raw = b64uDecode(jwk.x);
   if (raw.length !== 32) throw new Error("Ed25519 public key must be 32 bytes");
   const keyId = await keyIdFor(raw);
-  if (jwk.kid && jwk.kid !== keyId) throw new Error(`kid ${jwk.kid} does not match key bytes (${keyId})`);
+  // kid may be absent; when it is present it must match the key bytes.
+  if (Object.prototype.hasOwnProperty.call(jwk, "kid") && jwk.kid !== keyId) throw new Error("kid " + String(jwk.kid) + " does not match key bytes (" + keyId + ")");
+  const warnings: string[] = [];
+  if (b64u(raw) !== jwk.x) warnings.push("T-6: the key value x is not canonical base64url (rejected from 1.0.0)");
   const pk = await (await subtle()).importKey("raw", raw as BufferSource, { name: "Ed25519" }, false, ["verify"]);
   return {
-    keyId, jwk: { kty: "OKP", crv: "Ed25519", x: jwk.x, kid: keyId }, source,
+    keyId, jwk: { kty: "OKP", crv: "Ed25519", x: jwk.x, kid: keyId }, source, warnings,
     verify: async (sig, msg) => { try { return await (await subtle()).verify({ name: "Ed25519" }, pk, sig as BufferSource, msg as BufferSource); } catch { return false; } },
   };
 }

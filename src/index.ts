@@ -4,7 +4,8 @@ export type { ChatOptions, ChatResult, ClientOptions, Message, Privacy, ReceiptL
 export * from "./errors.js";
 export { verifyReceipt, loadKeys } from "./verify.js";
 export type { VerificationResult, VerifyOptions } from "./verify.js";
-export { checkFormat, signingPayload, verifyDisclosure, verifyL1, verifyL2, RECEIPT_VERSION, RECEIPT_VERSIONS, R6_DRAFT, chainCheckField, receiptField } from "./receipt.js";
+export { receiptTextWarnings } from "./receipt-text.js";
+export { checkFormat, formatWarnings, signingPayload, verifyDisclosure, verifyL1, verifyL2, RECEIPT_VERSION, RECEIPT_VERSIONS, R6_DRAFT, chainCheckField, receiptField } from "./receipt.js";
 export type { Receipt, Result, Disclosure } from "./receipt.js";
 export { importJwk, importKeySet, keyIdFor } from "./keys.js";
 export type { Jwk, TrustedKey } from "./keys.js";

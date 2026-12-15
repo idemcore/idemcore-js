@@ -150,7 +150,7 @@ test("checkSignature:false adds a format level (and no L1)", async () => {
   const r = V.receipts.hash_only;
   const res = await verifyReceipt(r, { checkSignature: false });
   assert.deepEqual(Object.keys(res.levels), ["format"]);
-  assert.deepEqual(res.levels.format, { level: "format", ok: true, errors: [] });
+  assert.deepEqual(res.levels.format, { level: "format", ok: true, errors: [], warnings: [] });
   assert.equal(res.ok, true);
   const withKeys = await verifyReceipt(r, { keys: V.keys });
   assert.deepEqual(Object.keys(withKeys.levels), ["L1"], "no format level when the signature is checked");
@@ -168,4 +168,87 @@ test("checkSignature:false still fails a receipt with a bad format, and does not
 test("checkSignature:false runs with the other levels", async () => {
   const res = await verifyReceipt(V.receipts.hash_only, { checkSignature: false, logText: V.log_text });
   assert.deepEqual(Object.keys(res.levels), ["format", "L2"]);
+});
+
+// ---- Transition profile T-1 to T-7: accepted now with a warning that names the id (rejected from 1.0.0) ----
+import { formatWarnings, receiptTextWarnings, parseLogV2, logDigestsV2, chainV2, importJwk as _importJwk } from "../dist/index.js";
+const ids = (w) => w.map((x) => x.split(":")[0]);
+const flipLast = (s) => { const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"; return s.slice(0, -1) + A[A.indexOf(s.at(-1)) ^ 1]; };
+const H64 = "a".repeat(64), HC64 = "b".repeat(64);
+const v2text = async (extra = "", pi = "0") => { const lines = [{ pi: BigInt(pi), j: 0n, h: H64, hc: HC64 }]; return "FORMAT idemcore-log/v2\n" + extra + pi + " 0 " + H64 + " " + HC64 + "\nCHAIN " + await chainV2(lines) + "\n"; };
+
+test("T-1: an empty line in a v2 log gives a warning, not an error; the final LF is not an empty line", async () => {
+  const clean = await logDigestsV2(await v2text());
+  assert.deepEqual([clean.errors, clean.warnings], [[], []]);
+  const d = await logDigestsV2(await v2text("\n"));
+  assert.deepEqual(d.errors, []);
+  assert.deepEqual(ids(d.warnings), ["T-1"]);
+  assert.equal(ids((await logDigestsV2((await v2text()) + "\n")).warnings).join(), "T-1", "a blank line before the end counts, the final LF does not");
+  assert.deepEqual(ids((await logDigestsV2(await v2text("\n\n"))).warnings), ["T-1", "T-1"]);
+  assert.deepEqual(parseLogV2("# c\n").warnings, []);
+});
+test("T-2: pi or j above 2^53 - 1 gives a warning; 2^53 - 1 does not", async () => {
+  assert.deepEqual((await logDigestsV2(await v2text("", "9007199254740991"))).warnings, []);
+  const d = await logDigestsV2(await v2text("", "9007199254740992"));
+  assert.deepEqual(d.errors, []);
+  assert.deepEqual(ids(d.warnings), ["T-2"]);
+  const t = "FORMAT idemcore-log/v2\n0 9007199254740993 " + H64 + " " + HC64 + "\nCHAIN " + "0".repeat(64) + "\n";
+  assert.deepEqual(ids(parseLogV2(t).warnings), ["T-2"]);
+});
+test("T-3: duplicate keys and number literals with a fraction or exponent are found in JSON text", () => {
+  assert.deepEqual(receiptTextWarnings('{"a":1,"b":[1,2,{"c":-3}],"d":"x","e":null,"f":true}'), []);
+  assert.deepEqual(ids(receiptTextWarnings('{"a":1,"a":2}')), ["T-3"]);
+  assert.deepEqual(ids(receiptTextWarnings('{"a":1,"a":2,"a":3}')), ["T-3", "T-3"]);
+  assert.deepEqual(ids(receiptTextWarnings('{"x":20.0,"y":2e1,"z":-0.5,"w":1E+2}')), ["T-3", "T-3", "T-3", "T-3"]);
+  assert.deepEqual(ids(receiptTextWarnings('{"o":{"k":1},"p":{"k":2}}')), [], "the same key in two objects is not a duplicate");
+  assert.deepEqual(ids(receiptTextWarnings('{"o":{"k":1,"k":2}}')), ["T-3"]);
+  assert.deepEqual(ids(receiptTextWarnings('[{"a":1,"a":1.5}]')), ["T-3", "T-3"]);
+  for (const bad of ["", "{", '{"a":}', '{"a":1,}', "NaN", '{"a":1} x', '{"a" 1}', '"abc']) assert.throws(() => receiptTextWarnings(bad), /not JSON/, bad);
+});
+test("T-4 and T-5: an empty id string or a negative variant gives a warning in the format level and in L1", async () => {
+  const r = V.receipts.hash_only;
+  assert.deepEqual(formatWarnings(r), []);
+  const f = "variant" in r ? "variant" : "seed";
+  for (const [patch, id] of [[{ model_id: "" }, "T-4"], [{ receipt_id: "" }, "T-4"], [{ engine_build: "" }, "T-4"], [{ [f]: -1 }, "T-5"]]) {
+    const m = { ...r, ...patch };
+    const res = await verifyReceipt(m, { checkSignature: false });
+    assert.equal(res.levels.format.ok, true, JSON.stringify(patch));
+    assert.deepEqual(ids(res.warnings), [id], JSON.stringify(patch));
+    const l1 = await verifyL1(m, await importKeySet(V.keys, "t"));
+    assert.deepEqual(ids(l1.warnings), [id], "L1 reports it too, even though the signature no longer matches");
+  }
+  assert.deepEqual(ids(formatWarnings({ ...r, model_id: "", [f]: -2 })), ["T-4", "T-5"]);
+});
+test("T-6: a signature or a key value with non-zero unused bits verifies and gives a warning", async () => {
+  const keys = await importKeySet(V.keys, "t");
+  const r = V.receipts.hash_only;
+  assert.equal((await verifyL1(r, keys)).warnings.length, 0);
+  const s = { ...r, signature: flipLast(r.signature) };
+  assert.notEqual(s.signature, r.signature);
+  const res = await verifyReceipt(s, { keys: V.keys });
+  assert.equal(res.ok, true);
+  assert.deepEqual(ids(res.warnings), ["T-6"]);
+  const jwk = V.keys[0], k2 = { ...jwk, x: flipLast(jwk.x) };
+  assert.notEqual(k2.x, jwk.x);
+  const key = await _importJwk(k2, "t");
+  assert.equal(key.keyId, (await _importJwk(jwk, "t")).keyId, "the same key bytes");
+  const res2 = await verifyReceipt(r, { keys: [k2] });
+  assert.equal(res2.ok, true);
+  assert.deepEqual(ids(res2.warnings), ["T-6"]);
+  assert.deepEqual(ids((await verifyReceipt(s, { keys: [k2] })).warnings), ["T-6", "T-6"]);
+});
+test("kid may be absent and must match when present", async () => {
+  const { kid: _k, ...noKid } = V.keys[0];
+  assert.equal((await _importJwk(noKid, "t")).keyId, (await _importJwk(V.keys[0], "t")).keyId);
+  for (const bad of ["", "ed25519:0000000000000000", null]) await assert.rejects(_importJwk({ ...V.keys[0], kid: bad }, "t"), /does not match/);
+});
+test("T-7: a key set with no key loads and gives a warning (and nothing verifies)", async () => {
+  const r = V.receipts.hash_only;
+  for (const keys of [[], { keys: [] }]) {
+    const res = await verifyReceipt(r, { keys });
+    assert.equal(res.ok, false);
+    assert.deepEqual(ids(res.warnings), ["T-7"]);
+    assert.match(res.levels.L1.errors[0], /unknown key_id/);
+  }
+  assert.deepEqual((await verifyL1(r, await importKeySet(V.keys, "t"))).warnings, []);
 });

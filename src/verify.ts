@@ -2,9 +2,10 @@
 import { b64uDecode } from "./bytes.js";
 import { DEFAULT_TRUSTED_KEYS } from "./default-keys.js";
 import { importKeySet, type TrustedKey } from "./keys.js";
-import { checkFormat, verifyDisclosure, verifyL1, verifyL2, type Receipt, type Result } from "./receipt.js";
+import { checkFormat, formatWarnings, verifyDisclosure, verifyL1, verifyL2, type Receipt, type Result } from "./receipt.js";
 
-export interface VerificationResult { ok: boolean; levels: Record<string, Result> }
+/** warnings: every level's transition-profile warnings in one list (each starts with its id, T-1 to T-7). */
+export interface VerificationResult { ok: boolean; levels: Record<string, Result>; warnings: string[] }
 
 export interface VerifyOptions {
   /** Trusted keys: a JWK, a JWK array, a JWKS, or already-imported keys. Default: bundled production key. */
@@ -31,16 +32,16 @@ export async function loadKeys(keys?: unknown): Promise<TrustedKey[]> {
 export async function verifyReceipt(receipt: Receipt, opts: VerifyOptions = {}): Promise<VerificationResult> {
   const levels: Record<string, Result> = {};
   if (opts.checkSignature !== false) levels.L1 = await verifyL1(receipt, await loadKeys(opts.keys));
-  else { const errors = checkFormat(receipt); levels.format = { level: "format", ok: errors.length === 0, errors }; } // signature check off: the format level still runs
+  else { const errors = checkFormat(receipt); levels.format = { level: "format", ok: errors.length === 0, errors, warnings: errors.length ? [] : formatWarnings(receipt) }; } // signature check off: the format level still runs
   if (opts.logText !== undefined) levels.L2 = await verifyL2(receipt, opts.logText);
   if (opts.messages !== undefined || opts.outputTokenIds !== undefined || opts.outputText !== undefined) {
     let salt: Uint8Array | null | undefined;
     try { salt = typeof opts.salt === "string" ? b64uDecode(opts.salt) : opts.salt; }
-    catch { levels.disclosure = { level: "disclosure", ok: false, errors: ["salt is not base64url"] }; }
+    catch { levels.disclosure = { level: "disclosure", ok: false, errors: ["salt is not base64url"], warnings: [] }; }
     if (!levels.disclosure) levels.disclosure = await verifyDisclosure(receipt, {
       messages: opts.messages, outputIds: opts.outputTokenIds, outputText: opts.outputText, salt,
     });
   }
   const vals = Object.values(levels);
-  return { ok: vals.length > 0 && vals.every((l) => l.ok), levels };
+  return { ok: vals.length > 0 && vals.every((l) => l.ok), levels, warnings: vals.flatMap((l) => l.warnings) };
 }

@@ -3,7 +3,7 @@
 // r6-draft commits to a format v2 log through log_format + log_chain instead of chain_digest + chain_check;
 // signing is identical. The draft rules follow the open verifier (idemcore-verifier, receipt_r6.py).
 import { canonicalBytes, canonicalString } from "./canonical.js";
-import { b64uDecode, concat, utf8 } from "./bytes.js";
+import { b64u, b64uDecode, concat, utf8 } from "./bytes.js";
 import { isSafeWhole, LOG_V2, logDigests, logDigestsV2, promptHash, textHash, tokenHash } from "./hash.js";
 import type { TrustedKey } from "./keys.js";
 
@@ -58,9 +58,24 @@ export function receiptField(r: Record<string, unknown>, name: string): unknown 
 }
 
 export type Receipt = Record<string, unknown>;
-export interface Result { level: string; ok: boolean; errors: string[]; [k: string]: unknown }
+/** One level's verdict. warnings: transition-profile notes (each starts with its id, T-1 to T-7); the artefact is accepted now and rejected from 1.0.0. */
+export interface Result { level: string; ok: boolean; errors: string[]; warnings: string[]; [k: string]: unknown }
 const result = (level: string, errors: string[], extra: Record<string, unknown> = {}): Result =>
-  ({ level, ok: errors.length === 0, errors, ...extra });
+  ({ level, ok: errors.length === 0, errors, warnings: [], ...extra });
+
+const SOON = " (rejected from 1.0.0)";
+/** Transition-profile warnings for a receipt that already passed checkFormat: T-4 (empty id string), T-5 (negative variant or seed).
+ *  T-3 (duplicate key, number written with fraction or exponent) cannot be seen in a parsed object; use receiptTextWarnings on the JSON text. */
+export function formatWarnings(r: unknown): string[] {
+  const out: string[] = [];
+  if (typeof r !== "object" || r === null || Array.isArray(r)) return out;
+  const o = r as Record<string, unknown>;
+  for (const k of ["receipt_id", "model_id", "engine_build", "engine_version"])
+    if (o[k] === "") out.push("T-4: " + k + " is empty" + SOON);
+  for (const k of ["variant", "seed"])
+    if (typeof o[k] === "number" && (o[k] as number) < 0) out.push("T-5: " + k + " is negative" + SOON);
+  return out;
+}
 
 export function signingPayload(r: Receipt): Uint8Array {
   const { signature: _s, ...body } = r;
@@ -117,12 +132,16 @@ export async function verifyL1(r: unknown, keys: TrustedKey[]): Promise<Result> 
   const errs = checkFormat(r);
   if (errs.length) return result("L1", errs);
   const rc = r as Receipt;
+  const warnings = formatWarnings(rc);
+  if (keys.length === 0) warnings.push("T-7: the trusted key set has no key" + SOON);
   const pk = keys.find((k) => k.keyId === rc.key_id);
-  if (!pk) return result("L1", [`unknown key_id ${String(rc.key_id)} (not in the trusted key set)`]);
+  if (!pk) return result("L1", [`unknown key_id ${String(rc.key_id)} (not in the trusted key set)`], { warnings });
   let sig: Uint8Array;
-  try { sig = b64uDecode(rc.signature as string); } catch { return result("L1", ["signature is not base64url"]); }
-  if (sig.length !== 64 || !(await pk.verify(sig, signingPayload(rc)))) return result("L1", ["signature does not verify"]);
-  return result("L1", [], { key_id: pk.keyId, key_source: pk.source });
+  try { sig = b64uDecode(rc.signature as string); } catch { return result("L1", ["signature is not base64url"], { warnings }); }
+  if (sig.length !== 64 || !(await pk.verify(sig, signingPayload(rc)))) return result("L1", ["signature does not verify"], { warnings });
+  if (b64u(sig) !== rc.signature) warnings.push("T-6: the signature is not canonical base64url" + SOON);
+  warnings.push(...(pk.warnings ?? []));
+  return result("L1", [], { key_id: pk.keyId, key_source: pk.source, warnings });
 }
 
 export async function verifyL2(r: Receipt, logText: string): Promise<Result> {
@@ -145,7 +164,7 @@ async function verifyL2V2(r: Receipt, logText: string): Promise<Result> {
   if (d.chain !== r.log_chain) errs.push(`log_chain mismatch: receipt ${String(r.log_chain)}, log ${d.chain}`);
   const want = Number(r.prompt_tokens) + Number(r.output_tokens);
   if (d.positions !== want) errs.push(`log covers ${d.positions} positions, receipt says ${want}`);
-  return result("L2", errs, { positions: d.positions, checked: ["log_chain", "positions"] });
+  return result("L2", errs, { positions: d.positions, checked: ["log_chain", "positions"], warnings: d.warnings });
 }
 
 export interface Disclosure { messages?: unknown; outputIds?: number[]; outputText?: string; salt?: Uint8Array | null }

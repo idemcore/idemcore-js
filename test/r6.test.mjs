@@ -144,3 +144,15 @@ test("old receipt versions still use their own log format", async () => {
   assert.equal(r2.ok, false);
   assert.match(r2.errors[0], /format v2/);
 });
+
+// ---- Transition profile: an empty line in the v2 log gives a T-1 warning on the L2 level; the receipt still verifies ----
+test("r6-draft: an empty line in the log keeps L2 ok and adds a T-1 warning", async () => {
+  const lines = LOG.split("\n");
+  const withBlank = [lines[0], "", ...lines.slice(1)].join("\n");
+  const clean = await verifyReceipt(R, { keys: [KEY], logText: LOG });
+  assert.deepEqual([clean.ok, clean.warnings], [true, []]);
+  const res = await verifyReceipt(R, { keys: [KEY], logText: withBlank });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.levels.L2.warnings.map((w) => w.split(":")[0]), ["T-1"]);
+  assert.deepEqual(res.warnings.map((w) => w.split(":")[0]), ["T-1"]);
+});
