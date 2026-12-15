@@ -122,6 +122,12 @@ function headerObj(h: Headers): Record<string, string> {
   return o;
 }
 
+/** Parse a 200 body as JSON; anything else is an IdemcoreError, not a raw SyntaxError. */
+async function jsonBody(res: Response): Promise<any> {
+  try { return await res.json(); }
+  catch { throw new IdemcoreError("API returned a non-JSON response", { type: "error", status: res.status, headers: headerObj(res.headers) }); }
+}
+
 function rid(id: string): string {
   if (typeof id !== "string" || !RID.test(id)) throw new InvalidRequestError(`invalid receipt id: ${String(id)}`, { type: "invalid_request_error" });
   return id;
@@ -241,7 +247,7 @@ export class Idemcore {
 
   async #json<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: unknown, auth = true): Promise<T> {
     const res = await this.#raw(method, path, body, auth);
-    return (await res.json()) as T;
+    return (await jsonBody(res)) as T;
   }
 
   /** GET /health (no key needed). */
@@ -274,7 +280,7 @@ export class Idemcore {
   async chat(messages: string | Message[], opts: ChatOptions = {}): Promise<ChatResult> {
     const msgs = normMessages(messages);
     const res = await this.#raw("POST", "/v1/chat/completions", this.#chatBody(msgs, opts, false), true, opts.signal);
-    const d = (await res.json()) as Record<string, any>;
+    const d = (await jsonBody(res)) as Record<string, any>;
     return toResult(d, msgs, headerObj(res.headers));
   }
 
@@ -333,7 +339,7 @@ export class Idemcore {
     if (opts.includeLogs) b.include_logs = true;
     if (opts.format === "json") b.format = "json";
     const res = await this.#raw("POST", "/v1/audit/export", b);
-    if (opts.format === "json") return res.json();
+    if (opts.format === "json") return jsonBody(res);
     return (await res.text()).split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
   }
 

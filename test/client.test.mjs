@@ -231,3 +231,17 @@ test("replayResult with a hash_only result still sends the disclosure", async ()
   assert.deepEqual(b.messages, r.messages);
   assert.equal(b.salt, r.salt);
 });
+
+// ---- F8: a 200 answer that is not JSON gives IdemcoreError, not a raw SyntaxError ----
+const textClient = (body, headers = {}) => new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: async () => new Response(body, { status: 200, headers }) });
+test("a 200 answer that is not JSON raises IdemcoreError with the status", async () => {
+  const calls = [(c) => c.models(), (c) => c.keys(), (c) => c.getReceipt(RID), (c) => c.getReceiptLog(RID), (c) => c.verifyRemote(V.receipts.hash_only),
+    (c) => c.replay(RID), (c) => c.chat("hi"), (c) => c.auditExport({ format: "json" })];
+  for (const call of calls) {
+    await assert.rejects(call(textClient("<html>oops</html>", { "x-request-id": "r1" })), (e) =>
+      e instanceof IdemcoreError && !(e instanceof SyntaxError) && e.message === "API returned a non-JSON response" && e.status === 200 && e.headers["x-request-id"] === "r1");
+  }
+});
+test("an empty 200 body is also IdemcoreError", async () => {
+  await assert.rejects(textClient("").models(), (e) => e instanceof IdemcoreError && e.status === 200);
+});
