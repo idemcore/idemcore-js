@@ -11,9 +11,12 @@ function cmp(a: string, b: string): number {
 
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 /** A string must be encodable as UTF-8, so a lone surrogate is refused (fail closed) instead of written as an escape. */
-function str(s: string, path: string): string {
+export function assertWellFormed(s: string, path: string): string {
   if (LONE_SURROGATE.test(s)) throw new Error(path + ": string is not valid Unicode (lone surrogate)");
-  return JSON.stringify(s);
+  return s;
+}
+function str(s: string, path: string): string {
+  return JSON.stringify(assertWellFormed(s, path));
 }
 
 function enc(v: unknown, path: string): string {

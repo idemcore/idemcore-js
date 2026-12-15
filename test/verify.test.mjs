@@ -273,3 +273,20 @@ test("without globalThis.crypto the main entry still hashes (node:crypto fallbac
   assert.equal(p.status, 0, p.stderr);
   assert.match(p.stdout.trim(), /^[0-9a-f]{64}$/);
 });
+
+// ---- D7: the text hash refuses a lone surrogate (it must not become U+FFFD, which would give two texts one hash) ----
+import { textHash, promptHash, normalizeText } from "../dist/index.js";
+test("D7: textHash rejects a lone surrogate, as canonical JSON and the prompt hash do", async () => {
+  const salt = b64uDecode("AAECAwQFBgcICQoLDA0ODw");
+  for (const bad of ["a\ud800b", "a\udc00b", "\ud83d", "\ude00\ud83d", "x\udfff"])
+    assert.throws(() => textHash(bad, salt), /lone surrogate/, JSON.stringify(bad));
+  assert.throws(() => promptHash([{ role: "user", content: "a\ud800b" }], salt), /lone surrogate/);
+});
+test("D7: textHash is unchanged for valid text (pairs, astral, NUL, BOM, combining marks, the R1 vectors)", async () => {
+  const salt = b64uDecode("AAECAwQFBgcICQoLDA0ODw");
+  for (const t of V1.text) assert.equal(await textHash(t.text, b64uDecode(b64u(Uint8Array.from(Buffer.from(V1.salt_hex, "hex"))))), t.hash_salted, JSON.stringify(t.text));
+  assert.equal(await textHash("\ud83d\ude00", salt), await textHash("\u{1F600}", salt));
+  assert.equal(await textHash("e\u0301", salt), await textHash("\u00e9", salt));
+  assert.equal(normalizeText("a\ud800b"), "a\ud800b"); // normalizeText itself is not a hash and still returns what it is given
+  for (const t of ["a\u0000b", "\ufeffa", "a\r\nb"]) assert.equal(typeof (await textHash(t, salt)), "string");
+});

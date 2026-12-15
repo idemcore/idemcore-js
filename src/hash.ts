@@ -1,5 +1,5 @@
 // Domain-separated hashes and token-log chain digests (receipts r1).
-import { canonicalBytes } from "./canonical.js";
+import { assertWellFormed, canonicalBytes } from "./canonical.js";
 import { concat, hex, le64, sha256, utf8 } from "./bytes.js";
 
 export async function taggedHash(tag: string, ...parts: Uint8Array[]): Promise<string> {
@@ -28,8 +28,8 @@ export const tokenHash = (ids: number[], salt: Uint8Array) => taggedHash("tokens
 // Display-text normalisation: NFC, every whitespace run becomes one U+0020, trimmed.
 const WS = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
 export const normalizeText = (s: string): string => s.normalize("NFC").replace(WS, " ").replace(/^ | $/g, "");
-/** Hash of the displayed answer text (receipt field `output_text_hash`). */
-export const textHash = (text: string, salt: Uint8Array) => taggedHash("text", salt, utf8(normalizeText(text)));
+/** Hash of the displayed answer text (receipt field `output_text_hash`). A lone surrogate is refused (fail closed), as in canonical JSON: it cannot be UTF-8 and must not become U+FFFD, which would give two different texts one hash. */
+export const textHash = (text: string, salt: Uint8Array) => taggedHash("text", salt, utf8(normalizeText(assertWellFormed(text, "text"))));
 
 /** One position of the public token log (`idemcore-log/r1-public`): `pi j h hc`.
  * Format v2 logs (`FORMAT idemcore-log/v2`) are parsed by `parseLogV2`. */
