@@ -4,6 +4,22 @@ import type { Receipt } from "./receipt.js";
 import { verifyReceipt, type VerificationResult } from "./verify.js";
 import { VERSION } from "./version.js";
 
+/** The API scope an endpoint needs (null when unknown), so a 403 can name it. Same table as idemcore-python 0.3.4, plus chat. */
+function neededScope(method: string, path: string): string | null {
+  const p = path.split("?", 1)[0];
+  if (p.startsWith("/v1/audit/export")) return "audit:export";
+  if (p.startsWith("/v1/receipts/verify") || p.startsWith("/v1/receipts/replay")) return "receipts:verify";
+  if (method === "GET" && p.startsWith("/v1/receipts/")) return "receipts:read";
+  if (method === "POST" && p.startsWith("/v1/chat/completions")) return "chat";
+  return null;
+}
+/** Add the needed scope to a 403 message, unless the message already names it (as a whole word). */
+function withScopeHint(message: string, method: string, path: string): string {
+  const scope = neededScope(method, path);
+  if (!scope || new RegExp("(^|[^A-Za-z0-9_:])" + scope + "($|[^A-Za-z0-9_:])").test(message)) return message;
+  return message + " (this endpoint needs the " + scope + " scope; create or sign in with a key or token that has it)";
+}
+
 /** Contents of a service-account key file (`idemcore service-accounts keys create SA --output-file FILE`). */
 export interface ServiceAccountKey { type: "idemcore_service_account"; version: 1; service_account_id: string; key: string; key_id?: string; org_id?: string; base_url?: string }
 const SA_KEY_RE = /^idsa_[A-Za-z0-9_-]{43}$/;
@@ -208,7 +224,11 @@ export class Idemcore {
       const h = headerObj(res.headers);
       let payload: unknown = null;
       try { payload = await res.json(); } catch { /* not JSON */ }
-      const err = errorFrom(res.status, payload, h);
+      let err = errorFrom(res.status, payload, h);
+      if (res.status === 403) {
+        const hinted = withScopeHint(err.message, method, path);
+        if (hinted !== err.message) err = new (err.constructor as new (m: string, o: { type: string; status: number | null; headers: Record<string, string> }) => IdemcoreError)(hinted, { type: err.type, status: err.status, headers: err.headers });
+      }
       const retryable = (res.status === 429 && err.type !== "insufficient_quota") || res.status === 503;
       if (retryable && attempt < tries) {
         const ra = Number(h["retry-after"]);

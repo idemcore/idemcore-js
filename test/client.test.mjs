@@ -138,3 +138,76 @@ test("live /health smoke (IDEMCORE_LIVE=1)", { skip: process.env.IDEMCORE_LIVE !
   const h = await new Idemcore({ apiKey: "" }).health();
   assert.equal(h.ok, true);
 });
+
+// ---- 403 names the scope the endpoint needs (same wording as idemcore-python 0.3.4; chat added) ----
+import { PermissionDeniedError, IdemcoreError } from "../dist/index.js";
+const RID = V.receipts.hash_only_text.receipt_id;
+const hint = (s) => " (this endpoint needs the " + s + " scope; create or sign in with a key or token that has it)";
+const SCOPE_CALLS = [
+  ["receipts:read", "getReceipt", (c) => c.getReceipt(RID), "GET", "/v1/receipts/" + RID],
+  ["receipts:read", "getReceiptLog", (c) => c.getReceiptLog(RID), "GET", "/v1/receipts/" + RID + "/log"],
+  ["receipts:verify", "verifyRemote", (c) => c.verifyRemote(V.receipts.hash_only_text), "POST", "/v1/receipts/verify"],
+  ["receipts:verify", "replay", (c) => c.replay(RID), "POST", "/v1/receipts/replay"],
+  ["audit:export", "auditExport", (c) => c.auditExport(), "POST", "/v1/audit/export"],
+  ["chat", "chat", (c) => c.chat("hello"), "POST", "/v1/chat/completions"],
+  ["chat", "chatStream", async (c) => { for await (const _ of c.chatStream("hello")) { /* drain */ } }, "POST", "/v1/chat/completions"],
+];
+for (const [scope, name, call, method, path] of SCOPE_CALLS) {
+  test("403 names the " + scope + " scope: " + name, async () => {
+    const { m, c } = setup();
+    m.state.failNext = [[403, "permission_error"]];
+    await assert.rejects(call(c), (e) => {
+      assert.ok(e instanceof PermissionDeniedError);
+      assert.ok(e instanceof IdemcoreError);
+      assert.equal(e.status, 403);
+      assert.equal(e.type, "permission_error");
+      assert.equal(e.name, "PermissionDeniedError");
+      assert.equal(e.message, "injected" + hint(scope));
+      return true;
+    });
+    const q = last(m);
+    assert.equal(q.method, method);
+    assert.equal(q.path, path);
+    assert.equal(m.state.requests.filter((r) => r.path === path).length, 1, "a 403 is not retried");
+  });
+}
+
+test("403 on an endpoint with no scope keeps the server message", async () => {
+  for (const call of [(c) => c.models(), (c) => c.keys()]) {
+    const { m, c } = setup();
+    m.state.failNext = [[403, "permission_error"]];
+    await assert.rejects(call(c), (e) => e instanceof PermissionDeniedError && e.message === "injected");
+  }
+});
+
+function fixed403(message, type = "permission_error", headers = {}) {
+  return async () => new Response(JSON.stringify({ error: { type, message } }), { status: 403, headers: { "content-type": "application/json", ...headers } });
+}
+const client403 = (message, type, headers) => new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: fixed403(message, type, headers) });
+
+test("403 message that already names the scope is left alone", async () => {
+  await assert.rejects(client403("missing scope receipts:read").getReceipt(RID), (e) => e.message === "missing scope receipts:read");
+  await assert.rejects(client403("token lacks audit:export.").auditExport(), (e) => e.message === "token lacks audit:export.");
+  await assert.rejects(client403("this key needs chat").chat("hi"), (e) => e.message === "this key needs chat");
+});
+
+test("a longer scope name or a word containing the scope does not count as naming it", async () => {
+  await assert.rejects(client403("missing scope receipts:read:all").getReceipt(RID), (e) => e.message === "missing scope receipts:read:all" + hint("receipts:read"));
+  await assert.rejects(client403("scope chatty is not enabled for this key").chat("hi"), (e) => e.message === "scope chatty is not enabled for this key" + hint("chat"));
+  await assert.rejects(client403("forbidden").replay(RID), (e) => e.message === "forbidden" + hint("receipts:verify"));
+});
+
+test("403 without a JSON message gets the status text plus the scope", async () => {
+  const f = async () => new Response("denied", { status: 403 });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: f });
+  await assert.rejects(c.getReceipt(RID), (e) => e instanceof PermissionDeniedError && e.message === "HTTP 403" + hint("receipts:read"));
+});
+
+test("403 keeps status, type and headers; other statuses get no hint", async () => {
+  await assert.rejects(client403("no", "permission_error", { "x-request-id": "abc" }).getReceipt(RID), (e) => e.headers["x-request-id"] === "abc" && e.status === 403 && e.type === "permission_error");
+  const { m, c } = setup();
+  m.state.failNext = [[401, "authentication_error"]];
+  await assert.rejects(c.getReceipt(RID), (e) => e instanceof AuthenticationError && e.message === "injected");
+  m.state.failNext = [[404, "not_found_error"]];
+  await assert.rejects(c.getReceipt(RID), (e) => e instanceof NotFoundError && e.message === "injected");
+});
