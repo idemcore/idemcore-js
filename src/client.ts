@@ -40,7 +40,8 @@ async function readKeyFile(path: string): Promise<unknown> {
   try { return JSON.parse(text); } catch { throw new AuthenticationError(path + " is not JSON", { type: "authentication_error", status: 401 }); }
 }
 
-export type Role = "system" | "user" | "assistant";
+/** The roles the API lists, plus any other string: the role is not checked on this machine, the server validates it. */
+export type Role = "system" | "user" | "assistant" | "tool" | (string & {});
 export interface Message { role: Role; content: string }
 export type Privacy = "hash_only" | "full";
 export interface Usage { prompt_tokens: number; completion_tokens: number; total_tokens: number }

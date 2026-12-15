@@ -380,3 +380,10 @@ test("Accept: chatStream sends text/event-stream; chat, models and the rest send
   await c.models();
   assert.equal(last(m).headers.accept, "application/json");
 });
+
+// ---- D6: the Role type lists the known roles and still takes any string (type level; the run-time behaviour is F6) ----
+test("D6: a tool message and an unknown role are sent as given", async () => {
+  const { m, c } = setup();
+  await c.chat([{ role: "user", content: "a" }, { role: "tool", content: "b" }, { role: "reviewer", content: "c" }]);
+  assert.deepEqual(last(m).body.messages.map((x) => x.role), ["user", "tool", "reviewer"]);
+});
