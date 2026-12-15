@@ -33,3 +33,30 @@ test("key_id: ed25519: and 16 lowercase hex digits, for r1, r2 and r6-draft; the
     assert.ok(checkFormat({ ...r, key_id: 7 }).length > 0);
   });
 });
+
+test("signature: 86 base64url characters; an invalid text or length is rejected, a non-canonical spelling of the same bytes is T-6", () => {
+  const bad = (s) => [s.slice(0, 85), s + "A", s.slice(0, 40), "", s.slice(0, 85) + "=", s.slice(0, 85) + "+", s.slice(0, 85) + "/", s.slice(0, 85) + " ", s.slice(0, 85) + "\n", s.slice(0, 85) + "\u00e9", s + "=="];
+  forAll((v, r) => {
+    for (const s of bad(r.signature)) {
+      const errs = checkFormat({ ...r, signature: s });
+      assert.ok(errs.some((e) => e.startsWith("signature must be")), v + " " + JSON.stringify(s) + " " + errs);
+      assert.ok(!errs.join(" | ").includes(r.signature.slice(0, 20)), "the value is not echoed");
+    }
+    assert.ok(checkFormat({ ...r, signature: 5 }).length > 0);
+    // the last character of 64 bytes carries 4 unused bits: a spelling with another value there is the same bytes
+    const last = ALPHA.indexOf(r.signature.at(-1)), other = ALPHA[last ^ 1], r2 = { ...r, signature: r.signature.slice(0, 85) + other };
+    assert.deepEqual(checkFormat(r2), [], v);
+    assert.deepEqual(formatWarnings(r2).map((w) => w.split(":")[0]), ["T-6"], v);
+    assert.deepEqual(formatWarnings(r), [], v);
+  });
+});
+
+test("signature: the T-6 warning is given once by verifyL1 and verifyReceipt, with the signature still verifying", async () => {
+  const keys = await (await import("../dist/index.js")).importKeySet(V.keys, "test");
+  const r = V.receipts.hash_only, last = ALPHA.indexOf(r.signature.at(-1));
+  const spelled = { ...r, signature: r.signature.slice(0, 85) + ALPHA[last ^ 1] };
+  const res = await verifyL1(spelled, keys);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.warnings.filter((w) => w.startsWith("T-6")).length, 1);
+  assert.deepEqual((await verifyL1(r, keys)).warnings, []);
+});

@@ -14,6 +14,7 @@ export const R6_DRAFT = "r6-draft";
 const SIG_DOMAIN = utf8("idemcore-receipt/r1\n");
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/;
 const KEY_ID = /^ed25519:[0-9a-f]{16}$/;
+const SIGNATURE = /^[A-Za-z0-9_-]{86}$/; // Ed25519 signature: 64 bytes, base64url without padding
 const COMMON: Record<string, "str" | "int"> = {
   receipt_version: "str", receipt_id: "str", issued_at: "str", tenant_id: "str", model_id: "str",
   weights_hash: "str", engine_build: "str", privacy: "str", prompt_hash: "str",
@@ -65,7 +66,7 @@ const result = (level: string, errors: string[], extra: Record<string, unknown> 
   ({ level, ok: errors.length === 0, errors, warnings: [], ...extra });
 
 const SOON = " (rejected from 1.0.0)";
-/** Transition-profile warnings for a receipt that already passed checkFormat: T-4 (empty id string), T-5 (negative variant or seed).
+/** Transition-profile warnings for a receipt that already passed checkFormat: T-4 (empty id string), T-5 (negative variant or seed), T-6 (a signature that is not the canonical spelling of its bytes).
  *  T-3 (duplicate key, number written with fraction or exponent) cannot be seen in a parsed object; use receiptTextWarnings on the JSON text. */
 export function formatWarnings(r: unknown): string[] {
   const out: string[] = [];
@@ -75,6 +76,8 @@ export function formatWarnings(r: unknown): string[] {
     if (o[k] === "") out.push("T-4: " + k + " is empty" + SOON);
   for (const k of ["variant", "seed"])
     if (typeof o[k] === "number" && (o[k] as number) < 0) out.push("T-5: " + k + " is negative" + SOON);
+  if (typeof o.signature === "string" && SIGNATURE.test(o.signature) && b64u(b64uDecode(o.signature)) !== o.signature)
+    out.push("T-6: the signature is not canonical base64url" + SOON);
   return out;
 }
 
@@ -123,6 +126,7 @@ export function checkFormat(r: unknown): string[] {
   if (!r6 && (typeof o[CHK] !== "string" || !HEX16.test(o[CHK] as string)))
     errs.push(`${CHK} must be 16 lowercase hex`);
   if (!KEY_ID.test(o.key_id as string)) errs.push("key_id must be ed25519: followed by 16 lowercase hex digits");
+  if (!SIGNATURE.test(o.signature as string)) errs.push("signature must be 86 base64url characters (64 bytes, no padding)");
   if (o.privacy !== "hash_only" && o.privacy !== "full") errs.push("privacy must be hash_only or full");
   if ((o.prompt_tokens as number) < 1 || (o.output_tokens as number) < 0) errs.push("token counts out of range");
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/.test(o.issued_at as string)) errs.push("issued_at must be RFC 3339 UTC (Z)");
@@ -141,7 +145,6 @@ export async function verifyL1(r: unknown, keys: TrustedKey[]): Promise<Result> 
   let sig: Uint8Array;
   try { sig = b64uDecode(rc.signature as string); } catch { return result("L1", ["signature is not base64url"], { warnings }); }
   if (sig.length !== 64 || !(await pk.verify(sig, signingPayload(rc)))) return result("L1", ["signature does not verify"], { warnings });
-  if (b64u(sig) !== rc.signature) warnings.push("T-6: the signature is not canonical base64url" + SOON);
   warnings.push(...(pk.warnings ?? []));
   return result("L1", [], { key_id: pk.keyId, key_source: pk.source, warnings });
 }
