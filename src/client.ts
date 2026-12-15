@@ -138,8 +138,9 @@ function normMessages(m: string | Message[]): Message[] {
   if (!Array.isArray(list) || list.length < 1 || list.length > 64)
     throw new InvalidRequestError("messages must be a non-empty list of at most 64 messages", { type: "invalid_request_error" });
   return list.map((x, i) => {
-    if (!x || !["system", "user", "assistant"].includes(x.role) || typeof x.content !== "string")
-      throw new InvalidRequestError(`messages[${i}] must be {role: system|user|assistant, content: string}`, { type: "invalid_request_error" });
+    // The server owns the list of roles (it can grow, and the docs list "tool" too), so any role string is passed through.
+    if (!x || typeof x.role !== "string" || typeof x.content !== "string")
+      throw new InvalidRequestError(`messages[${i}] must be {role: string, content: string}`, { type: "invalid_request_error" });
     return { role: x.role, content: x.content };
   });
 }

@@ -291,3 +291,17 @@ test("a 401 from the server keeps its status", async () => {
   const m = mock();
   await assert.rejects(new Idemcore({ apiKey: "ick_" + "B".repeat(43), baseURL: "https://api.test", fetch: m.fetch }).models(), (e) => e instanceof AuthenticationError && e.status === 401);
 });
+
+// ---- F6: a message role is not checked against a fixed list on this machine (the server validates) ----
+test("a role outside system/user/assistant is sent as given", async () => {
+  const { m, c } = setup();
+  await c.chat([{ role: "system", content: "s" }, { role: "tool", content: "t" }, { role: "developer", content: "d" }]);
+  assert.deepEqual(last(m).body.messages.map((x) => x.role), ["system", "tool", "developer"]);
+});
+test("a message that is not {role: string, content: string} is still rejected", async () => {
+  const { m, c } = setup();
+  for (const bad of [[{ content: "x" }], [{ role: 1, content: "x" }], [{ role: "user" }], [{ role: "user", content: 5 }], [null], []]) {
+    await assert.rejects(c.chat(bad), InvalidRequestError);
+  }
+  assert.equal(m.state.requests.length, 0);
+});
