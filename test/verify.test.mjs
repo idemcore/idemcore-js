@@ -130,3 +130,17 @@ test("verifyReceipt and loadKeys refuse a key list that contains a private key",
   assert.ok((await loadKeys(undefined)).length > 0);
   assert.ok((await importKeySet(V.keys, "t")).length > 0);
 });
+
+// ---- F1: canonical JSON refuses a lone surrogate (it cannot be written as UTF-8) ----
+import { canonicalString, canonicalBytes } from "../dist/index.js";
+test("canonical JSON rejects a lone surrogate in a value, a key or a nested place", () => {
+  for (const bad of ["\ud800", "a\udc00b", "\ud83d", "\ude00\ud83d", { a: "\udfff" }, ["x", ["\ud800"]], { ["k\ud800"]: 1 }]) {
+    assert.throws(() => canonicalString(bad), /lone surrogate/);
+    assert.throws(() => canonicalBytes(bad), /lone surrogate/);
+  }
+});
+test("canonical JSON still writes valid surrogate pairs and other text", () => {
+  assert.equal(canonicalString("\ud83d\ude00"), '"\u{1F600}"');
+  assert.equal(canonicalString({ b: "\u00e9", a: "\ud83d\ude00" }), '{"a":"\u{1F600}","b":"\u00e9"}');
+  assert.deepEqual([...canonicalBytes("\ud83d\ude00")], [0x22, 0xf0, 0x9f, 0x98, 0x80, 0x22]);
+});
