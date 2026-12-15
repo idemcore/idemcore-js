@@ -346,10 +346,10 @@ test("chatStream yields the opening empty-text chunk and every later chunk, in o
   assert.ok(parts.length >= 4, "opening chunk, two text chunks, final chunk");
   assert.ok((await s.finalResult()).text === V.output_text);
 });
-test("chatStream.receiptId is empty before iteration and the header value after", async () => {
+test("chatStream.receiptId is null before iteration and the header value after (empty when the response had none)", async () => {
   const { c } = setup();
   const s = c.chatStream("hello");
-  assert.equal(s.receiptId, "");
+  assert.equal(s.receiptId, null);
   const fetchWithHeader = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: async (u, init) => {
     const r = await mock().fetch(u, init);
     return new Response(r.body, { status: r.status, headers: { "content-type": "text/event-stream", "idemcore-receipt-id": RID } });

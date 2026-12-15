@@ -388,15 +388,15 @@ export class ChatStream implements AsyncIterable<StreamChunk> {
   #result: ChatResult | null = null;
   #started = false;
   #done: Promise<void> | null = null;
-  #receiptId = "";
+  #receiptId: string | null = null;
 
   constructor(start: () => Promise<Response>, messages: Message[]) {
     this.#start = start;
     this.#messages = messages;
   }
 
-  /** The receipt id, from the Idemcore-Receipt-Id response header (empty until the response has arrived, that is, until iteration starts). */
-  get receiptId(): string { return this.#receiptId; }
+  /** The receipt id, from the Idemcore-Receipt-Id response header. null until the response headers have arrived (that is, until iteration starts); after that the header value, or "" when the response had none. */
+  get receiptId(): string | null { return this.#receiptId; }
 
   /** The final result (available once the stream has finished). */
   get result(): ChatResult | null { return this.#result; }

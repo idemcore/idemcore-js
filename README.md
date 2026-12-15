@@ -87,6 +87,7 @@ check the commitments, so store the salt with the conversation.
 const stream = client.chatStream("Write a haiku about receipts.", { model });
 for await (const chunk of stream) process.stdout.write(chunk.delta);
 const result = await stream.finalResult();   // receipt arrives with the last chunk
+// stream.receiptId is null until the response headers have arrived (iteration has started), then the Idemcore-Receipt-Id value ("" if the response had none)
 console.log("\n" + result.receiptId);
 ```
 
