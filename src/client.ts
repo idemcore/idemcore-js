@@ -255,7 +255,7 @@ export class Idemcore {
 
   /** GET /v1/models */
   async models(): Promise<Array<{ id: string; object: string; owned_by: string }>> {
-    return (await this.#json<{ data: Array<{ id: string; object: string; owned_by: string }> }>("GET", "/v1/models")).data;
+    return (await this.#json<{ data?: Array<{ id: string; object: string; owned_by: string }> }>("GET", "/v1/models")).data ?? [];
   }
 
   /** GET /v1/keys: the live receipt-signing public keys (JWKS). */

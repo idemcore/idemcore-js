@@ -261,3 +261,13 @@ test("getReceiptLog still returns a full body unchanged", async () => {
   assert.equal(l.logText, V.log_text);
   assert.equal(l.receipt.receipt_id, RID);
 });
+
+// ---- F11: models() returns an empty list when the body has no data field ----
+test("models() gives [] when the body has no data field", async () => {
+  assert.deepEqual(await textClient("{}", { "content-type": "application/json" }).models(), []);
+  assert.deepEqual(await textClient(JSON.stringify({ object: "list" }), { "content-type": "application/json" }).models(), []);
+});
+test("models() still returns the list", async () => {
+  const { c } = setup();
+  assert.equal((await c.models())[0].id, "qwen2.5-7b-instruct-q4");
+});
