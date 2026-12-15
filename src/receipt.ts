@@ -129,6 +129,17 @@ export function checkFormat(r: unknown): string[] {
     for (const k of OPTIONAL_LISTS)
       if (k in o && (!Array.isArray(o[k]) || (o[k] as unknown[]).length === 0))
         errs.push(`field ${k} must be a non-empty list`);
+    if (Array.isArray(o.attachments))
+      (o.attachments as unknown[]).forEach((it, i) => {
+        const at = "attachments[" + i + "]";
+        if (typeof it !== "object" || it === null || Array.isArray(it)) { errs.push(at + " must be an object"); return; }
+        const m = it as Record<string, unknown>, names = Object.keys(m).sort();
+        if (names.length !== 2 || names[0] !== "name" || names[1] !== "sha256") errs.push(at + " must hold exactly name and sha256");
+        else {
+          if (typeof m.name !== "string") errs.push(at + ".name must be a string");
+          if (typeof m.sha256 !== "string" || !HEX64.test(m.sha256)) errs.push(at + ".sha256 must be 64 lowercase hex");
+        }
+      });
     if (errs.length) return errs;
   }
   for (const k of r6 ? HASH_FIELDS_R6 : HASH_FIELDS) if (!HEX64.test(o[k] as string)) errs.push(`${k} must be 64 lowercase hex`);

@@ -104,3 +104,20 @@ test("log-v2 text rules: control characters, DEL, NUL, non-ASCII and a missing f
   assert.ok((await logDigestsV2(logText().slice(0, -1))).errors.includes("file must end with LF"));
   assert.deepEqual((await logDigestsV2("")).errors.includes("file must end with LF"), false);
 });
+
+test("r6-draft attachments: each item holds exactly name (string) and sha256 (64 lowercase hex)", () => {
+  const r = BASES["r6-draft"], item = { name: "example.txt", sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" };
+  const withA = (a) => ({ ...r, attachments: a });
+  assert.deepEqual(checkFormat(withA([item])), []);
+  assert.deepEqual(checkFormat(withA([item, { name: "", sha256: "0".repeat(64) }])), []);
+  assert.deepEqual(checkFormat(OPT), []);
+  const bad = { extra: { ...item, size: 3 }, "missing name": { sha256: item.sha256 }, "missing sha256": { name: "x" }, "name number": { name: 5, sha256: item.sha256 },
+    "name null": { name: null, sha256: item.sha256 }, "sha256 short": { name: "x", sha256: "ab" }, "sha256 uppercase": { name: "x", sha256: item.sha256.toUpperCase() },
+    "sha256 number": { name: "x", sha256: 5 }, "sha256 long": { name: "x", sha256: item.sha256 + "0" }, empty: {} };
+  for (const [name, it] of Object.entries(bad)) assert.ok(checkFormat(withA([it])).length > 0, name);
+  for (const it of [5, "x", null, [item], true]) assert.ok(checkFormat(withA([it])).length > 0, JSON.stringify(it));
+  assert.ok(checkFormat(withA([item, { ...item, size: 1 }])).some((e) => e.startsWith("attachments[1]")));
+  assert.ok(checkFormat(withA([])).length > 0);
+  // the rule is for r6-draft; the other versions never had the member
+  for (const v of ["r1", "r2"]) assert.ok(checkFormat({ ...BASES[v], attachments: [item] }).some((e) => e.startsWith("unknown field")));
+});
