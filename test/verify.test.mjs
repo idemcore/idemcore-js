@@ -91,3 +91,42 @@ test("r1 and r2 reference vectors verify", async () => {
   assert.equal(receiptField(r, "variant"), r.variant);
   assert.equal(receiptField(r, "engine_version"), r.engine_version);
 });
+
+// ---- F-10: a key object with a private component is rejected, and its content is never echoed ----
+async function syntheticKeyPair() {
+  const kp = await globalThis.crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  return { priv: await globalThis.crypto.subtle.exportKey("jwk", kp.privateKey), pub: await globalThis.crypto.subtle.exportKey("jwk", kp.publicKey) };
+}
+const PRIV_MSG = "key object carries a private component; load the public key instead";
+
+test("importJwk rejects a key object with a private component and does not echo it", async () => {
+  const { priv, pub } = await syntheticKeyPair();
+  assert.ok(typeof priv.d === "string" && priv.d.length > 20, "synthetic key has a private part");
+  await assert.rejects(importJwk(priv, "test"), (e) => {
+    assert.equal(e.message, PRIV_MSG);
+    assert.ok(!String(e.stack).includes(priv.d) && !String(e.message).includes(priv.x), "no key material in the error");
+    return true;
+  });
+  const ok = await importJwk(pub, "test");
+  assert.equal(ok.jwk.x, pub.x);
+});
+
+test("a private component is rejected whatever the member name or the wrapper", async () => {
+  const { priv, pub } = await syntheticKeyPair();
+  for (const m of ["d", "p", "q", "dp", "dq", "qi", "oth", "k"]) {
+    await assert.rejects(importJwk({ ...pub, [m]: "x" }, "t"), (e) => e.message === PRIV_MSG, m);
+  }
+  await assert.rejects(importKeySet([pub, priv], "t"), (e) => e.message === PRIV_MSG);
+  await assert.rejects(importKeySet({ keys: [priv] }, "t"), (e) => e.message === PRIV_MSG);
+  await assert.rejects(importKeySet(priv, "t"), (e) => e.message === PRIV_MSG);
+  assert.equal((await importKeySet({ keys: [pub] }, "t")).length, 1);
+});
+
+test("verifyReceipt and loadKeys refuse a key list that contains a private key", async () => {
+  const { priv } = await syntheticKeyPair();
+  await assert.rejects(loadKeys([priv]), (e) => e.message === PRIV_MSG);
+  await assert.rejects(verifyReceipt(V.receipts.hash_only, { keys: { keys: [priv] } }), (e) => e.message === PRIV_MSG && !e.message.includes(priv.d));
+  // the bundled and public test keys still load
+  assert.ok((await loadKeys(undefined)).length > 0);
+  assert.ok((await importKeySet(V.keys, "t")).length > 0);
+});

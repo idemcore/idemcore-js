@@ -8,7 +8,13 @@ export async function keyIdFor(raw: Uint8Array): Promise<string> {
   return "ed25519:" + hex((await sha256(raw)).slice(0, 8));
 }
 
+/** JWK members that hold private or secret key material (OKP and EC "d", RSA "d p q dp dq qi oth", symmetric "k"). */
+const PRIVATE_MEMBERS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
+
 export async function importJwk(jwk: Jwk, source: string): Promise<TrustedKey> {
+  // A trusted-key list holds public keys. Refuse a key object that carries a private component, and never put its content in the message.
+  if (jwk && typeof jwk === "object" && PRIVATE_MEMBERS.some((m) => Object.prototype.hasOwnProperty.call(jwk, m)))
+    throw new Error("key object carries a private component; load the public key instead");
   if (jwk?.kty !== "OKP" || jwk?.crv !== "Ed25519" || typeof jwk.x !== "string") throw new Error("not an Ed25519 public JWK");
   const raw = b64uDecode(jwk.x);
   if (raw.length !== 32) throw new Error("Ed25519 public key must be 32 bytes");
