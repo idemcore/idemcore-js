@@ -305,3 +305,18 @@ test("a message that is not {role: string, content: string} is still rejected", 
   }
   assert.equal(m.state.requests.length, 0);
 });
+
+// ---- F7: a status with no class of its own: 4xx gives the base class, 5xx gives InternalServerError ----
+import { InternalServerError } from "../dist/index.js";
+test("unmapped statuses: base class below 500, InternalServerError from 500", async () => {
+  for (const [status, Cls] of [[418, IdemcoreError], [422, IdemcoreError], [451, IdemcoreError], [500, InternalServerError], [502, InternalServerError], [504, InternalServerError]]) {
+    const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: async () => new Response(JSON.stringify({ error: { message: "m" } }), { status }), maxRetries: 0 });
+    await assert.rejects(c.models(), (e) => e.constructor === Cls && e.status === status && e.message === "m" && e.type === "error", String(status));
+  }
+});
+test("mapped statuses keep their class", async () => {
+  const mk = (status, type) => new Idemcore({ apiKey: KEY, baseURL: "https://api.test", maxRetries: 0, fetch: async () => new Response(JSON.stringify({ error: { message: "m", ...(type ? { type } : {}) } }), { status }) });
+  for (const [status, Cls] of [[400, InvalidRequestError], [401, AuthenticationError], [403, PermissionDeniedError], [404, NotFoundError], [413, InvalidRequestError], [415, InvalidRequestError], [429, RateLimitError], [503, ServiceUnavailableError]])
+    await assert.rejects(mk(status).models(), (e) => e.constructor === Cls, String(status));
+  await assert.rejects(mk(500, "server_error").models(), (e) => e.constructor === InternalServerError);
+});
