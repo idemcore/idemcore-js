@@ -271,3 +271,23 @@ test("models() still returns the list", async () => {
   const { c } = setup();
   assert.equal((await c.models())[0].id, "qwen2.5-7b-instruct-q4");
 });
+
+// ---- F17: credential errors raised on this machine carry status 401 (as in Python) ----
+test("missing credentials: AuthenticationError with status 401, before any request", async () => {
+  const m = mock();
+  for (const call of [(c) => c.models(), (c) => c.chat("hi")]) {
+    const c = new Idemcore({ apiKey: "", baseURL: "https://api.test", fetch: m.fetch });
+    await assert.rejects(call(c), (e) => e instanceof AuthenticationError && e.status === 401 && e.type === "authentication_error" && /no credentials/.test(e.message));
+  }
+  assert.equal(m.state.requests.length, 0);
+});
+test("bad service-account key shape and unreadable key file: status 401", async () => {
+  const m = mock();
+  assert.throws(() => new Idemcore({ serviceAccountKey: { type: "nope" }, baseURL: "https://api.test", fetch: m.fetch }), (e) => e instanceof AuthenticationError && e.status === 401);
+  const c = new Idemcore({ keyFile: "/nonexistent/path/key.json", baseURL: "https://api.test", fetch: m.fetch });
+  await assert.rejects(c.models(), (e) => e instanceof AuthenticationError && e.status === 401 && /cannot read the credentials file/.test(e.message));
+});
+test("a 401 from the server keeps its status", async () => {
+  const m = mock();
+  await assert.rejects(new Idemcore({ apiKey: "ick_" + "B".repeat(43), baseURL: "https://api.test", fetch: m.fetch }).models(), (e) => e instanceof AuthenticationError && e.status === 401);
+});

@@ -27,7 +27,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function checkSaKey(v: unknown, where: string): ServiceAccountKey {
   const k = v as Partial<ServiceAccountKey> | null;
   if (!k || k.type !== "idemcore_service_account" || k.version !== 1 || typeof k.key !== "string" || !SA_KEY_RE.test(k.key) || typeof k.service_account_id !== "string" || !UUID_RE.test(k.service_account_id))
-    throw new AuthenticationError(where + " is not an Idemcore service-account key file (type idemcore_service_account, version 1)", { type: "authentication_error" });
+    throw new AuthenticationError(where + " is not an Idemcore service-account key file (type idemcore_service_account, version 1)", { type: "authentication_error", status: 401 });
   return k as ServiceAccountKey;
 }
 type Cred = { kind: "api_key" | "access_token"; token: string } | { kind: "service_account"; sa: ServiceAccountKey } | { kind: "file"; path: string } | { kind: "none" };
@@ -36,8 +36,8 @@ async function readKeyFile(path: string): Promise<unknown> {
   const spec = "node:fs/promises";
   let text: string;
   try { const fs = (await import(/* @vite-ignore */ /* webpackIgnore: true */ spec)) as { readFile: (p: string, e: string) => Promise<string> }; text = await fs.readFile(path, "utf8"); }
-  catch (e) { throw new AuthenticationError("cannot read the credentials file " + path + ": " + ((e as Error)?.message ?? e), { type: "authentication_error" }); }
-  try { return JSON.parse(text); } catch { throw new AuthenticationError(path + " is not JSON", { type: "authentication_error" }); }
+  catch (e) { throw new AuthenticationError("cannot read the credentials file " + path + ": " + ((e as Error)?.message ?? e), { type: "authentication_error", status: 401 }); }
+  try { return JSON.parse(text); } catch { throw new AuthenticationError(path + " is not JSON", { type: "authentication_error", status: 401 }); }
 }
 
 export type Role = "system" | "user" | "assistant";
@@ -178,7 +178,7 @@ export class Idemcore {
       else this.#cred = { kind: "service_account", sa: checkSaKey(v, this.#cred.path) };
     }
     const c = this.#cred;
-    if (c.kind === "none") throw new AuthenticationError("no credentials: pass apiKey, accessToken, serviceAccountKey or keyFile, or set IDEMCORE_ACCESS_TOKEN, IDEMCORE_API_KEY or IDEMCORE_CREDENTIALS_FILE", { type: "authentication_error" });
+    if (c.kind === "none") throw new AuthenticationError("no credentials: pass apiKey, accessToken, serviceAccountKey or keyFile, or set IDEMCORE_ACCESS_TOKEN, IDEMCORE_API_KEY or IDEMCORE_CREDENTIALS_FILE", { type: "authentication_error", status: 401 });
     if (c.kind !== "service_account") return c.token;
     if (!force && this.#sa && Date.now() < this.#sa.exp - 60_000) return this.#sa.token;
     const form = new URLSearchParams({ grant_type: "client_credentials", client_id: "sa:" + c.sa.service_account_id, client_secret: c.sa.key, ...(this.#scopes?.length ? { scope: this.#scopes.join(" ") } : {}) });
