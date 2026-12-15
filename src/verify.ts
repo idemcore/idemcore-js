@@ -4,8 +4,8 @@ import { DEFAULT_TRUSTED_KEYS } from "./default-keys.js";
 import { importKeySet, type TrustedKey } from "./keys.js";
 import { checkFormat, formatWarnings, verifyDisclosure, verifyL1, verifyL2, type Receipt, type Result } from "./receipt.js";
 
-/** warnings: every level's transition-profile warnings in one list (each starts with its id, T-1 to T-7). */
-export interface VerificationResult { ok: boolean; levels: Record<string, Result>; warnings: string[] }
+/** warnings: every level's transition-profile warnings in one list (each starts with its id, T-1 to T-7). Optional in the 0.5 line, always filled by verifyReceipt; required from 1.0.0. */
+export interface VerificationResult { ok: boolean; levels: Record<string, Result>; warnings?: string[] }
 
 export interface VerifyOptions {
   /** Trusted keys: a JWK, a JWK array, a JWKS, or already-imported keys. Default: bundled production key. */
@@ -43,5 +43,5 @@ export async function verifyReceipt(receipt: Receipt, opts: VerifyOptions = {}):
     });
   }
   const vals = Object.values(levels);
-  return { ok: vals.length > 0 && vals.every((l) => l.ok), levels, warnings: vals.flatMap((l) => l.warnings) };
+  return { ok: vals.length > 0 && vals.every((l) => l.ok), levels, warnings: vals.flatMap((l) => l.warnings ?? []) };
 }

@@ -252,3 +252,14 @@ test("T-7: a key set with no key loads and gives a warning (and nothing verifies
   }
   assert.deepEqual((await verifyL1(r, await importKeySet(V.keys, "t"))).warnings, []);
 });
+
+// ---- D10: warnings is optional on the result types, and the SDK always fills it ----
+test("D10: every result the SDK returns carries a warnings list", async () => {
+  const r = V.receipts.hash_only;
+  const res = await verifyReceipt(r, { keys: V.keys });
+  assert.ok(Array.isArray(res.warnings));
+  for (const lv of Object.values(res.levels)) assert.ok(Array.isArray(lv.warnings), lv.level);
+  const nosig = await verifyReceipt(r, { checkSignature: false });
+  assert.ok(Array.isArray(nosig.levels.format.warnings));
+  assert.ok(Array.isArray((await verifyL1(r, await importKeySet(V.keys, "t"))).warnings));
+});

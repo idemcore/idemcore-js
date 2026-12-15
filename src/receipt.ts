@@ -58,8 +58,8 @@ export function receiptField(r: Record<string, unknown>, name: string): unknown 
 }
 
 export type Receipt = Record<string, unknown>;
-/** One level's verdict. warnings: transition-profile notes (each starts with its id, T-1 to T-7); the artefact is accepted now and rejected from 1.0.0. */
-export interface Result { level: string; ok: boolean; errors: string[]; warnings: string[]; [k: string]: unknown }
+/** One level's verdict. warnings: transition-profile notes (each starts with its id, T-1 to T-7); the artefact is accepted now and rejected from 1.0.0. Optional in the 0.5 line (a hand-built object may leave it out); the SDK always fills it on the results it returns. Required from 1.0.0. */
+export interface Result { level: string; ok: boolean; errors: string[]; warnings?: string[]; [k: string]: unknown }
 const result = (level: string, errors: string[], extra: Record<string, unknown> = {}): Result =>
   ({ level, ok: errors.length === 0, errors, warnings: [], ...extra });
 
