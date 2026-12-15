@@ -2,7 +2,7 @@
 import { b64uDecode } from "./bytes.js";
 import { DEFAULT_TRUSTED_KEYS } from "./default-keys.js";
 import { importKeySet, type TrustedKey } from "./keys.js";
-import { verifyDisclosure, verifyL1, verifyL2, type Receipt, type Result } from "./receipt.js";
+import { checkFormat, verifyDisclosure, verifyL1, verifyL2, type Receipt, type Result } from "./receipt.js";
 
 export interface VerificationResult { ok: boolean; levels: Record<string, Result> }
 
@@ -31,6 +31,7 @@ export async function loadKeys(keys?: unknown): Promise<TrustedKey[]> {
 export async function verifyReceipt(receipt: Receipt, opts: VerifyOptions = {}): Promise<VerificationResult> {
   const levels: Record<string, Result> = {};
   if (opts.checkSignature !== false) levels.L1 = await verifyL1(receipt, await loadKeys(opts.keys));
+  else { const errors = checkFormat(receipt); levels.format = { level: "format", ok: errors.length === 0, errors }; } // signature check off: the format level still runs
   if (opts.logText !== undefined) levels.L2 = await verifyL2(receipt, opts.logText);
   if (opts.messages !== undefined || opts.outputTokenIds !== undefined || opts.outputText !== undefined) {
     let salt: Uint8Array | null | undefined;

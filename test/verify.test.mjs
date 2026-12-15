@@ -144,3 +144,28 @@ test("canonical JSON still writes valid surrogate pairs and other text", () => {
   assert.equal(canonicalString({ b: "\u00e9", a: "\ud83d\ude00" }), '{"a":"\u{1F600}","b":"\u00e9"}');
   assert.deepEqual([...canonicalBytes("\ud83d\ude00")], [0x22, 0xf0, 0x9f, 0x98, 0x80, 0x22]);
 });
+
+// ---- W-02 (F15): with the signature check off, a "format" level reports the receipt format ----
+test("checkSignature:false adds a format level (and no L1)", async () => {
+  const r = V.receipts.hash_only;
+  const res = await verifyReceipt(r, { checkSignature: false });
+  assert.deepEqual(Object.keys(res.levels), ["format"]);
+  assert.deepEqual(res.levels.format, { level: "format", ok: true, errors: [] });
+  assert.equal(res.ok, true);
+  const withKeys = await verifyReceipt(r, { keys: V.keys });
+  assert.deepEqual(Object.keys(withKeys.levels), ["L1"], "no format level when the signature is checked");
+});
+test("checkSignature:false still fails a receipt with a bad format, and does not check the signature", async () => {
+  const bad = { ...V.receipts.hash_only }; delete bad.receipt_id;
+  const res = await verifyReceipt(bad, { checkSignature: false });
+  assert.equal(res.ok, false);
+  assert.equal(res.levels.format.ok, false);
+  assert.ok(res.levels.format.errors.length > 0);
+  const forged = { ...V.receipts.hash_only, signature: "A".repeat(86) };
+  assert.equal((await verifyReceipt(forged, { checkSignature: false })).ok, true, "a wrong signature is not looked at");
+  assert.equal((await verifyReceipt(forged, { keys: V.keys })).ok, false);
+});
+test("checkSignature:false runs with the other levels", async () => {
+  const res = await verifyReceipt(V.receipts.hash_only, { checkSignature: false, logText: V.log_text });
+  assert.deepEqual(Object.keys(res.levels), ["format", "L2"]);
+});
