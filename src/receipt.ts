@@ -5,6 +5,7 @@
 import { canonicalBytes, canonicalString } from "./canonical.js";
 import { b64u, b64uDecode, concat, utf8 } from "./bytes.js";
 import { isSafeWhole, LOG_V2, logDigests, logDigestsV2, promptHash, textHash, tokenHash } from "./hash.js";
+import { keySetWarnings } from "./keys.js";
 import type { TrustedKey } from "./keys.js";
 
 export const RECEIPT_VERSION = "r2";
@@ -162,7 +163,7 @@ export async function verifyL1(r: unknown, keys: TrustedKey[]): Promise<Result> 
   if (errs.length) return result("L1", errs);
   const rc = r as Receipt;
   const warnings = formatWarnings(rc);
-  if (keys.length === 0) warnings.push("T-7: the trusted key set has no key" + SOON);
+  if (keys.length === 0) warnings.push(...keySetWarnings(keys));
   const pk = keys.find((k) => k.keyId === rc.key_id);
   if (!pk) return result("L1", [`unknown key_id ${String(rc.key_id)} (not in the trusted key set)`], { warnings });
   let sig: Uint8Array;

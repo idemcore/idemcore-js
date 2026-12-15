@@ -121,3 +121,24 @@ test("r6-draft attachments: each item holds exactly name (string) and sha256 (64
   // the rule is for r6-draft; the other versions never had the member
   for (const v of ["r1", "r2"]) assert.ok(checkFormat({ ...BASES[v], attachments: [item] }).some((e) => e.startsWith("unknown field")));
 });
+
+import { importKeySet, keySetWarnings } from "../dist/index.js";
+test("T-7: an empty key set gives the warning; a key set with keys gives none; a key value in another spelling keeps its T-6", async () => {
+  for (const empty of [{ keys: [] }, []]) {
+    const ks = await importKeySet(empty, "test");
+    assert.deepEqual(ks, []);
+    assert.deepEqual(keySetWarnings(ks).map((w) => w.split(":")[0]), ["T-7"]);
+    assert.ok(!keySetWarnings(ks).join().includes("ed25519"));
+  }
+  const good = await importKeySet({ keys: V.keys }, "test");
+  assert.ok(good.length > 0);
+  assert.deepEqual(keySetWarnings(good), []);
+  const x = V.keys[0].x, ALPHA2 = ALPHA, last = ALPHA2.indexOf(x.at(-1));
+  const spelled = { ...V.keys[0], x: x.slice(0, -1) + ALPHA2[last ^ 1] };
+  delete spelled.kid;
+  const w = keySetWarnings(await importKeySet({ keys: [spelled] }, "test"));
+  assert.ok(w.length <= 1 && w.every((s) => s.startsWith("T-6")));
+  // a key set that is not a list is still an error
+  await assert.rejects(importKeySet({ keys: "x" }, "test"));
+  await assert.rejects(importKeySet({}, "test"));
+});

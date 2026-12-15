@@ -32,6 +32,14 @@ export async function importJwk(jwk: Jwk, source: string): Promise<TrustedKey> {
   };
 }
 
+/** Transition-profile warnings of a loaded key set: T-7 when it holds no key, then the warning of each key (T-6: a key value that is not canonical base64url). */
+export function keySetWarnings(keys: readonly TrustedKey[]): string[] {
+  const out: string[] = [];
+  if (keys.length === 0) out.push("T-7: the key set has no key (rejected from 1.0.0)");
+  for (const k of keys) out.push(...(k.warnings ?? []));
+  return out;
+}
+
 /** Accepts a JWK, an array of JWKs, or a JWKS ({ keys: [...] }). */
 export async function importKeySet(data: unknown, source: string): Promise<TrustedKey[]> {
   const list = Array.isArray(data) ? data : (data && typeof data === "object" && Array.isArray((data as { keys?: unknown }).keys))

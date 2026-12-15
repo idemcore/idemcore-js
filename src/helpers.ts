@@ -6,7 +6,7 @@ export type { VerificationResult, VerifyOptions } from "./verify.js";
 export { receiptTextWarnings } from "./receipt-text.js";
 export { checkFormat, formatWarnings, signingPayload, verifyDisclosure, verifyL1, verifyL2, RECEIPT_VERSION, RECEIPT_VERSIONS, R6_DRAFT, chainCheckField, receiptField } from "./receipt.js";
 export type { Receipt, Result, Disclosure } from "./receipt.js";
-export { importJwk, importKeySet, keyIdFor } from "./keys.js";
+export { importJwk, importKeySet, keyIdFor, keySetWarnings } from "./keys.js";
 export type { Jwk, TrustedKey } from "./keys.js";
 export { DEFAULT_TRUSTED_KEYS } from "./default-keys.js";
 export { canonicalString, canonicalBytes } from "./canonical.js";
