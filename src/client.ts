@@ -321,6 +321,7 @@ export class Idemcore {
 
   /** Replay a ChatResult, passing the messages and salt a hash_only receipt needs. */
   replayResult(r: ChatResult, build?: "main" | "alt") {
+    if (r.privacy === "full") return this.replay(r.receiptId, { build }); // a full-privacy receipt is replayed from the stored payload: send no content
     return this.replay(r.receiptId, { messages: r.messages, salt: r.salt, outputTokenIds: r.outputTokenIds, build });
   }
 

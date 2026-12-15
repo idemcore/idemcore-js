@@ -211,3 +211,23 @@ test("403 keeps status, type and headers; other statuses get no hint", async () 
   m.state.failNext = [[404, "not_found_error"]];
   await assert.rejects(c.getReceipt(RID), (e) => e instanceof NotFoundError && e.message === "injected");
 });
+
+// ---- F13: replaying a full-privacy result sends no messages, salt or token ids ----
+test("replayResult with a full-privacy result sends the receipt id and build, nothing else", async () => {
+  const { m, c } = setup();
+  const r = await c.chat("hello");
+  await c.replayResult({ ...r, privacy: "full" });
+  assert.deepEqual(last(m).body, { receipt_id: r.receiptId });
+  await c.replayResult({ ...r, privacy: "full" }, "alt");
+  assert.deepEqual(last(m).body, { receipt_id: r.receiptId, build: "alt" });
+});
+test("replayResult with a hash_only result still sends the disclosure", async () => {
+  const { m, c } = setup();
+  const r = await c.chat("hello");
+  assert.equal(r.privacy, "hash_only");
+  await c.replayResult(r);
+  const b = last(m).body;
+  assert.equal(b.receipt_id, r.receiptId);
+  assert.deepEqual(b.messages, r.messages);
+  assert.equal(b.salt, r.salt);
+});
