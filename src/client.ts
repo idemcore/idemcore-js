@@ -97,7 +97,7 @@ export interface ChatResult {
 }
 
 export interface StreamChunk { delta: string; finishReason: string | null; raw: Record<string, unknown> }
-export interface ReceiptLog { receiptId: string; receipt: Receipt; logFormat: string; logText: string }
+export interface ReceiptLog { receiptId: string; receipt: Receipt; logFormat: string; logText: string | null }
 
 const RID = /^rcpt_[0-9a-f]{24}$/;
 function credFrom(o: ClientOptions): Cred {
@@ -299,7 +299,7 @@ export class Idemcore {
   /** GET /v1/receipts/{id}/log: the receipt with its public token log. */
   async getReceiptLog(receiptId: string): Promise<ReceiptLog> {
     const d = await this.#json<Record<string, any>>("GET", `/v1/receipts/${rid(receiptId)}/log`);
-    return { receiptId: d.receipt_id, receipt: d.receipt, logFormat: d.log_format, logText: d.log_text };
+    return { receiptId: d.receipt_id ?? receiptId, receipt: d.receipt ?? {}, logFormat: d.log_format ?? "", logText: d.log_text ?? null };
   }
 
   /** POST /v1/receipts/verify: server-side L1/L2 (+ disclosure when given). */
@@ -345,7 +345,7 @@ export class Idemcore {
 
   /** Verify a ChatResult on this machine: L1 signature, L2 token log (fetched), and disclosure. */
   async verifyLocal(r: ChatResult, opts: { keys?: unknown; fetchLog?: boolean; checkSignature?: boolean; outputText?: string } = {}): Promise<VerificationResult> {
-    const logText = opts.fetchLog === false ? undefined : (await this.getReceiptLog(r.receiptId)).logText;
+    const logText = opts.fetchLog === false ? undefined : (await this.getReceiptLog(r.receiptId)).logText ?? undefined;
     const hasText = typeof r.receipt.output_text_hash === "string";
     return verifyReceipt(r.receipt, {
       keys: opts.keys, logText, messages: r.messages, salt: r.salt,

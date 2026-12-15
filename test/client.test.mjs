@@ -245,3 +245,19 @@ test("a 200 answer that is not JSON raises IdemcoreError with the status", async
 test("an empty 200 body is also IdemcoreError", async () => {
   await assert.rejects(textClient("").models(), (e) => e instanceof IdemcoreError && e.status === 200);
 });
+
+// ---- F10: getReceiptLog fills defaults for a body that lacks fields (same as Python) ----
+test("getReceiptLog fills defaults when the body is empty or partial", async () => {
+  const empty = await textClient("{}", { "content-type": "application/json" }).getReceiptLog(RID);
+  assert.deepEqual(empty, { receiptId: RID, receipt: {}, logFormat: "", logText: null });
+  const part = await textClient(JSON.stringify({ receipt_id: RID, log_format: "idemcore-log/r1-public", log_text: "x\n" }), { "content-type": "application/json" }).getReceiptLog(RID);
+  assert.deepEqual(part, { receiptId: RID, receipt: {}, logFormat: "idemcore-log/r1-public", logText: "x\n" });
+});
+test("getReceiptLog still returns a full body unchanged", async () => {
+  const { c } = setup();
+  const l = await c.getReceiptLog(RID);
+  assert.equal(l.receiptId, RID);
+  assert.equal(l.logFormat, "idemcore-log/r1-public");
+  assert.equal(l.logText, V.log_text);
+  assert.equal(l.receipt.receipt_id, RID);
+});
