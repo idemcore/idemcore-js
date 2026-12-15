@@ -60,3 +60,19 @@ test("signature: the T-6 warning is given once by verifyL1 and verifyReceipt, wi
   assert.deepEqual(res.warnings.filter((w) => w.startsWith("T-6")).length, 1);
   assert.deepEqual((await verifyL1(r, keys)).warnings, []);
 });
+
+test("issued_at: a date and time that do not exist are rejected; leap day and second 60 stay valid", () => {
+  const bad = ["2026-13-01T00:00:00Z", "2026-00-10T00:00:00Z", "2026-01-00T00:00:00Z", "2026-02-30T00:00:00Z", "2026-02-29T00:00:00Z", "1900-02-29T00:00:00Z",
+    "2100-02-29T00:00:00Z", "2026-04-31T00:00:00Z", "2026-06-31T00:00:00Z", "2026-09-31T00:00:00Z", "2026-11-31T00:00:00Z", "2026-01-32T00:00:00Z",
+    "2026-12-04T24:00:00Z", "2026-12-04T10:60:00Z", "2026-12-04T10:00:61Z", "2026-12-04T10:00:99Z", "0000-01-01T00:00:00Z", "2026-12-04T25:00:00.5Z"];
+  const good = ["2024-02-29T00:00:00Z", "2000-02-29T12:00:00Z", "2026-12-31T23:59:59.999999Z", "2016-12-31T23:59:60Z", "2026-12-04T10:00:60.5Z",
+    "2026-01-31T00:00:00Z", "2026-04-30T00:00:00Z", "0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"];
+  forAll((v, r) => {
+    for (const t of bad) {
+      const errs = checkFormat({ ...r, issued_at: t });
+      assert.ok(errs.some((e) => e.startsWith("issued_at is not a date")), v + " " + t + " " + errs);
+    }
+    for (const t of good) assert.deepEqual(checkFormat({ ...r, issued_at: t }), [], v + " " + t);
+    assert.ok(checkFormat({ ...r, issued_at: "2026-12-04 10:00:00Z" }).some((e) => e.startsWith("issued_at must be")));
+  });
+});

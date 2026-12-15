@@ -15,6 +15,17 @@ const SIG_DOMAIN = utf8("idemcore-receipt/r1\n");
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/;
 const KEY_ID = /^ed25519:[0-9a-f]{16}$/;
 const SIGNATURE = /^[A-Za-z0-9_-]{86}$/; // Ed25519 signature: 64 bytes, base64url without padding
+const ISSUED_PARTS = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)/;
+/** Calendar check of issued_at (shape already checked): a real date, hour 0-23, minute 0-59, second 0-60 (a leap second stays valid). */
+function calendarOk(ts: string): boolean {
+  const m = ISSUED_PARTS.exec(ts);
+  if (!m) return false;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  if (y < 1 || mo < 1 || mo > 12 || d < 1) return false;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  return d <= days && h <= 23 && mi <= 59 && s <= 60;
+}
 const COMMON: Record<string, "str" | "int"> = {
   receipt_version: "str", receipt_id: "str", issued_at: "str", tenant_id: "str", model_id: "str",
   weights_hash: "str", engine_build: "str", privacy: "str", prompt_hash: "str",
@@ -130,6 +141,7 @@ export function checkFormat(r: unknown): string[] {
   if (o.privacy !== "hash_only" && o.privacy !== "full") errs.push("privacy must be hash_only or full");
   if ((o.prompt_tokens as number) < 1 || (o.output_tokens as number) < 0) errs.push("token counts out of range");
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/.test(o.issued_at as string)) errs.push("issued_at must be RFC 3339 UTC (Z)");
+  else if (!calendarOk(o.issued_at as string)) errs.push("issued_at is not a date and time that exist on the calendar");
   try { canonicalString(o); } catch (e) { errs.push((e as Error).message); }
   return errs;
 }
