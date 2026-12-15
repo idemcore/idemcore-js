@@ -76,3 +76,31 @@ test("issued_at: a date and time that do not exist are rejected; leap day and se
     assert.ok(checkFormat({ ...r, issued_at: "2026-12-04 10:00:00Z" }).some((e) => e.startsWith("issued_at must be")));
   });
 });
+
+import { logDigestsV2, parseLogV2, chainV2 } from "../dist/index.js";
+const H64 = "a".repeat(64), HC64 = "b".repeat(64);
+const LOGBODY = "0 0 " + H64 + " " + HC64 + "\n";
+const logText = (extra = "", tail = "") => "FORMAT idemcore-log/v2\n" + extra + LOGBODY + "CHAIN " + CH + "\n" + tail;
+const CH = await chainV2([{ pi: 0n, j: 0n, h: H64, hc: HC64 }]);
+
+test("log-v2 text rules: control characters, DEL, NUL, non-ASCII and a missing final LF are rejected (text input)", async () => {
+  const ok = await logDigestsV2(logText());
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual((await logDigestsV2(logText("# plain printable ASCII ~ !\"#$%&'()*+,-./:;<=>?@[\\]^_\`{|}\n"))).errors, []);
+  const cases = {
+    "NUL in a comment": logText("# a\u0000b\n"), "DEL in a comment": logText("# a\u007fb\n"), "control character in a comment": logText("# a\u0001b\n"),
+    "ESC in a comment": logText("# a\u001bb\n"), "tab in a comment": logText("# a\tb\n"), "non-ASCII in a comment": logText("# caf\u00e9\n"),
+    "non-ASCII in a keyword line": logText("NOTE caf\u00e9\n"), "byte order mark": "\ufeff" + logText(), "emoji": logText("# \u{1F600}\n"),
+    "lone surrogate": logText("# \ud800\n"), "no final LF": logText().slice(0, -1), "CR in the middle": logText("# a\rb\n"),
+    "no final LF after a comment": logText() + "# end",
+  };
+  for (const [name, t] of Object.entries(cases)) {
+    const d = await logDigestsV2(t);
+    assert.ok(d.errors.length > 0, name);
+    assert.ok(parseLogV2(t).errors.length > 0, name);
+  }
+  assert.ok((await logDigestsV2(logText("# a\u0000b\n"))).errors.some((e) => e.startsWith("line 2: control character")));
+  assert.ok((await logDigestsV2(logText("# caf\u00e9\n"))).errors.some((e) => e.startsWith("line 2: non-ASCII")));
+  assert.ok((await logDigestsV2(logText().slice(0, -1))).errors.includes("file must end with LF"));
+  assert.deepEqual((await logDigestsV2("")).errors.includes("file must end with LF"), false);
+});

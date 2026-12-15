@@ -83,9 +83,22 @@ export interface LogLineV2 { pi: bigint; j: bigint; h: string; hc: string }
 export function parseLogV2(text: string): { lines: LogLineV2[]; chain: string | null; errors: string[]; warnings: string[] } {
   const errors: string[] = [], warnings: string[] = [], lines: LogLineV2[] = [], seen = new Set<string>();
   let chain: string | null = null, fmt = false;
+  // Text rules (bytes of the file): ASCII only, no control character (NUL, DEL, other), CR only as part of a CRLF end (reported below), and a final LF.
+  if (text.length > 0 && !text.endsWith("\n")) errors.push("file must end with LF");
   text.split("\n").forEach((raw0, i, all) => {
     const n = i + 1;
     let raw = raw0;
+    let ctl = false, hi = false, cr = false;
+    for (let k = 0; k < raw0.length; k++) {
+      const c = raw0.charCodeAt(k);
+      if (c === 13) { if (k !== raw0.length - 1) cr = true; }
+      else if (c < 0x20 || c === 0x7f) ctl = true;
+      else if (c > 0x7f) hi = true;
+    }
+    if (ctl) errors.push("line " + n + ": control character (NUL, DEL or other non-printable)");
+    if (hi) errors.push("line " + n + ": non-ASCII character");
+    if (cr) errors.push("line " + n + ": CR inside the line (lines end in LF)");
+    if (ctl || hi || cr) return; // no further diagnostics on a line that breaks the text rules (the SDKs then give the same list)
     if (raw.endsWith("\r")) { errors.push(`line ${n}: CRLF line ending (lines end in LF)`); raw = raw.slice(0, -1); }
     // Transition profile T-1: an empty line is accepted with a warning (the empty piece after the final LF is not a line).
     if (raw === "" && i < all.length - 1) warnings.push("T-1: line " + n + " is empty (empty lines are rejected from 1.0.0)");
