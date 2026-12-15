@@ -1,3 +1,4 @@
+import { useNodeCrypto } from "./node-crypto.js";
 export { Idemcore, ChatStream } from "./client.js";
 export type { ServiceAccountKey } from "./client.js";
 export type { ChatOptions, ChatResult, ClientOptions, Message, Privacy, ReceiptLog, Role, StreamChunk, Usage } from "./client.js";
@@ -20,3 +21,5 @@ export { Session, ReplaySession, ReplayDivergence, record, replay, verifyTrace, 
 export type { Trace, TraceStep, TraceManifest, TraceSignature, TraceVerification, VerifyTraceOptions, ReplayReport,
   ReplayOptions, StepReport, SigningJwk, SessionOptions } from "./trace.js";
 export { Idemcore as default } from "./client.js";
+
+useNodeCrypto();

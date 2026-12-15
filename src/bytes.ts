@@ -46,16 +46,19 @@ export function b64uDecode(s: string): Uint8Array {
 }
 
 let subtleP: Promise<SubtleCrypto> | null = null;
-/** WebCrypto SubtleCrypto: globalThis.crypto when present, node:crypto on Node 18. */
+let subtleFallback: (() => Promise<SubtleCrypto>) | null = null;
+/** Register a source of SubtleCrypto for runtimes without globalThis.crypto. The main entry registers the Node 18 one; the helpers entry registers none. */
+export function setSubtleFallback(f: () => Promise<SubtleCrypto>): void { subtleFallback = f; }
+/** WebCrypto SubtleCrypto: globalThis.crypto when present, else the registered fallback. */
 export function subtle(): Promise<SubtleCrypto> {
   if (!subtleP) {
     subtleP = (async () => {
       const g = (globalThis as { crypto?: Crypto }).crypto;
       if (g?.subtle) return g.subtle;
-      const spec = "node:crypto";
-      const m = (await import(/* @vite-ignore */ /* webpackIgnore: true */ spec)) as { webcrypto: Crypto };
-      return m.webcrypto.subtle;
+      if (subtleFallback) return subtleFallback();
+      throw new Error("WebCrypto (globalThis.crypto.subtle) is not available in this runtime");
     })();
+    subtleP.catch(() => { subtleP = null; });
   }
   return subtleP;
 }

@@ -263,3 +263,13 @@ test("D10: every result the SDK returns carries a warnings list", async () => {
   assert.ok(Array.isArray(nosig.levels.format.warnings));
   assert.ok(Array.isArray((await verifyL1(r, await importKeySet(V.keys, "t"))).warnings));
 });
+
+// ---- the Node 18 fallback to node:crypto is registered by the main entry, not by the shared byte helpers ----
+import { spawnSync } from "node:child_process";
+test("without globalThis.crypto the main entry still hashes (node:crypto fallback)", () => {
+  const code = 'Object.defineProperty(globalThis, "crypto", { value: undefined, configurable: true });' +
+    'const S = await import("./dist/index.js"); console.log(await S.promptHash([{role:"user",content:"x"}], new Uint8Array(16)));';
+  const p = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8" });
+  assert.equal(p.status, 0, p.stderr);
+  assert.match(p.stdout.trim(), /^[0-9a-f]{64}$/);
+});
