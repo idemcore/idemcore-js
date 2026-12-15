@@ -13,6 +13,7 @@ export const RECEIPT_VERSIONS = ["r1", "r2", "r6-draft"];
 export const R6_DRAFT = "r6-draft";
 const SIG_DOMAIN = utf8("idemcore-receipt/r1\n");
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/;
+const KEY_ID = /^ed25519:[0-9a-f]{16}$/;
 const COMMON: Record<string, "str" | "int"> = {
   receipt_version: "str", receipt_id: "str", issued_at: "str", tenant_id: "str", model_id: "str",
   weights_hash: "str", engine_build: "str", privacy: "str", prompt_hash: "str",
@@ -121,6 +122,7 @@ export function checkFormat(r: unknown): string[] {
   if ("output_text_hash" in o && !HEX64.test(o.output_text_hash as string)) errs.push("output_text_hash must be 64 lowercase hex");
   if (!r6 && (typeof o[CHK] !== "string" || !HEX16.test(o[CHK] as string)))
     errs.push(`${CHK} must be 16 lowercase hex`);
+  if (!KEY_ID.test(o.key_id as string)) errs.push("key_id must be ed25519: followed by 16 lowercase hex digits");
   if (o.privacy !== "hash_only" && o.privacy !== "full") errs.push("privacy must be hash_only or full");
   if ((o.prompt_tokens as number) < 1 || (o.output_tokens as number) < 0) errs.push("token counts out of range");
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/.test(o.issued_at as string)) errs.push("issued_at must be RFC 3339 UTC (Z)");
