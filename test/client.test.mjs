@@ -369,3 +369,14 @@ test("D2: a scope name with a neighbouring letter, digit, underscore, colon, dot
   for (const m of ["receipts:read", "(receipts:read)", "scope receipts:read, please", "x receipts:read; y", "needs receipts:read"])
     await assert.rejects(client403(m).getReceipt(RID), (e) => e.message === m, m);
 });
+
+// ---- Accept header: a stream request asks for text/event-stream, as the Python SDK does; every other request asks for application/json ----
+test("Accept: chatStream sends text/event-stream; chat, models and the rest send application/json", async () => {
+  const { m, c } = setup();
+  for await (const _ of c.chatStream("hello")) { /* drain */ }
+  assert.equal(last(m).headers.accept, "text/event-stream");
+  await c.chat("hello");
+  assert.equal(last(m).headers.accept, "application/json");
+  await c.models();
+  assert.equal(last(m).headers.accept, "application/json");
+});

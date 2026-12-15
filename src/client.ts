@@ -196,10 +196,10 @@ export class Idemcore {
     return this.#sa.token;
   }
 
-  async #raw(method: "GET" | "POST", path: string, body?: unknown, auth = true, signal?: AbortSignal): Promise<Response> {
+  async #raw(method: "GET" | "POST", path: string, body?: unknown, auth = true, signal?: AbortSignal, accept = "application/json"): Promise<Response> {
     let bearer = auth ? await this.#bearer() : "";
     let renewed = false;
-    const headers: Record<string, string> = { Accept: "application/json", ...this.#headers };
+    const headers: Record<string, string> = { Accept: accept, ...this.#headers };
     // Browsers forbid setting User-Agent; send a separate client header instead.
     headers["X-Idemcore-Client"] = `idemcore-js/${VERSION}`;
     if (auth) headers.Authorization = "Bearer " + bearer;
@@ -289,7 +289,7 @@ export class Idemcore {
   chatStream(messages: string | Message[], opts: ChatOptions = {}): ChatStream {
     const msgs = normMessages(messages);
     const body = this.#chatBody(msgs, opts, true);
-    return new ChatStream(() => this.#raw("POST", "/v1/chat/completions", body, true, opts.signal), msgs);
+    return new ChatStream(() => this.#raw("POST", "/v1/chat/completions", body, true, opts.signal, "text/event-stream"), msgs); // the stream:true answer is text/event-stream
   }
 
   /** GET /v1/receipts/{id} */
