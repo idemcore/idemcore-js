@@ -1,5 +1,5 @@
 // Domain-separated hashes and token-log chain digests (receipts r1).
-import { canonicalBytes } from "./canonical.js";
+import { assertWellFormed, canonicalBytes } from "./canonical.js";
 import { concat, hex, le64, sha256, utf8 } from "./bytes.js";
 
 export async function taggedHash(tag: string, ...parts: Uint8Array[]): Promise<string> {
@@ -28,8 +28,8 @@ export const tokenHash = (ids: number[], salt: Uint8Array) => taggedHash("tokens
 // Display-text normalisation: NFC, every whitespace run becomes one U+0020, trimmed.
 const WS = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
 export const normalizeText = (s: string): string => s.normalize("NFC").replace(WS, " ").replace(/^ | $/g, "");
-/** Hash of the displayed answer text (receipt field `output_text_hash`). */
-export const textHash = (text: string, salt: Uint8Array) => taggedHash("text", salt, utf8(normalizeText(text)));
+/** Hash of the displayed answer text (receipt field `output_text_hash`). A lone surrogate is refused (fail closed), as in canonical JSON: it cannot be UTF-8 and must not become U+FFFD, which would give two different texts one hash. */
+export const textHash = (text: string, salt: Uint8Array) => taggedHash("text", salt, utf8(normalizeText(assertWellFormed(text, "text"))));
 
 /** One position of the public token log (`idemcore-log/r1-public`): `pi j h hc`.
  * Format v2 logs (`FORMAT idemcore-log/v2`) are parsed by `parseLogV2`. */
@@ -73,19 +73,35 @@ export async function logDigests(text: string) {
 // ---- Log format v2 (`idemcore-log/v2`), as specified by the open verifier (SPEC.md in idemcore-verifier) ----
 export const LOG_V2 = "idemcore-log/v2";
 const DEC = /^(0|[1-9][0-9]*)$/, HEX64L = /^[0-9a-f]{64}$/;
+const MAX_SAFE_INDEX = 2n ** 53n - 1n;
 
 /** One position line of a format v2 log: `pi j h hc`, with h and hc 64 lowercase hex (SHA-256). */
 export interface LogLineV2 { pi: bigint; j: bigint; h: string; hc: string }
 
 /** Parse a single-stream format v2 log. Mirrors the open verifier: canonical lines, one FORMAT line first,
  * one CHAIN line last, no duplicate (pi, j). Returns the errors found (an empty list means well formed). */
-export function parseLogV2(text: string): { lines: LogLineV2[]; chain: string | null; errors: string[] } {
-  const errors: string[] = [], lines: LogLineV2[] = [], seen = new Set<string>();
+export function parseLogV2(text: string): { lines: LogLineV2[]; chain: string | null; errors: string[]; warnings: string[] } {
+  const errors: string[] = [], warnings: string[] = [], lines: LogLineV2[] = [], seen = new Set<string>();
   let chain: string | null = null, fmt = false;
-  text.split("\n").forEach((raw0, i) => {
+  // Text rules (bytes of the file): ASCII only, no control character (NUL, DEL, other), CR only as part of a CRLF end (reported below), and a final LF.
+  if (text.length > 0 && !text.endsWith("\n")) errors.push("file must end with LF");
+  text.split("\n").forEach((raw0, i, all) => {
     const n = i + 1;
     let raw = raw0;
+    let ctl = false, hi = false, cr = false;
+    for (let k = 0; k < raw0.length; k++) {
+      const c = raw0.charCodeAt(k);
+      if (c === 13) { if (k !== raw0.length - 1) cr = true; }
+      else if (c < 0x20 || c === 0x7f) ctl = true;
+      else if (c > 0x7f) hi = true;
+    }
+    if (ctl) errors.push("line " + n + ": control character (NUL, DEL or other non-printable)");
+    if (hi) errors.push("line " + n + ": non-ASCII character");
+    if (cr) errors.push("line " + n + ": CR inside the line (lines end in LF)");
+    if (ctl || hi || cr) return; // no further diagnostics on a line that breaks the text rules (the SDKs then give the same list)
     if (raw.endsWith("\r")) { errors.push(`line ${n}: CRLF line ending (lines end in LF)`); raw = raw.slice(0, -1); }
+    // Transition profile T-1: an empty line is accepted with a warning (the empty piece after the final LF is not a line).
+    if (raw === "" && i < all.length - 1) warnings.push("T-1: line " + n + " is empty (empty lines are rejected from 1.0.0)");
     if (raw === "" || raw.startsWith("#")) return;
     if (raw !== raw.trim() || raw.includes("  ") || raw.includes("\t"))
       errors.push(`line ${n}: not in canonical form (single spaces, no leading/trailing space)`);
@@ -110,6 +126,8 @@ export function parseLogV2(text: string): { lines: LogLineV2[]; chain: string | 
     if (!DEC.test(f[0]) || !DEC.test(f[1])) { errors.push(`line ${n}: pi and j must be decimal without leading zeros`); return; }
     if (!HEX64L.test(f[2]) || !HEX64L.test(f[3])) { errors.push(`line ${n}: h and hc must be 64 lowercase hex digits`); return; }
     const ln: LogLineV2 = { pi: BigInt(f[0]), j: BigInt(f[1]), h: f[2], hc: f[3] };
+    // Transition profile T-2: an index above 2^53 - 1 is accepted with a warning.
+    if (ln.pi > MAX_SAFE_INDEX || ln.j > MAX_SAFE_INDEX) warnings.push("T-2: line " + n + ": pi or j is above 2^53 - 1 (rejected from 1.0.0)");
     const key = `${f[0]} ${f[1]}`;
     if (seen.has(key)) errors.push(`line ${n}: duplicate position (pi ${f[0]}, j ${f[1]})`);
     seen.add(key);
@@ -117,7 +135,7 @@ export function parseLogV2(text: string): { lines: LogLineV2[]; chain: string | 
   });
   if (!fmt) errors.push("not a format v2 log (no 'FORMAT idemcore-log/v2' line)");
   if (chain === null) errors.push("no CHAIN line");
-  return { lines, chain, errors };
+  return { lines, chain, errors, warnings };
 }
 
 /** CHAIN of a format v2 log: SHA-256("idemcore-log/v2\n" || L1 || ... || Ln), Li the canonical position lines with their LF. */
@@ -131,5 +149,5 @@ export async function logDigestsV2(text: string) {
   const chain = await chainV2(p.lines);
   if (p.chain !== null && p.chain !== chain) errors.push(`CHAIN mismatch: file says ${p.chain}, recomputed ${chain}`);
   if (!p.lines.length) errors.push("no position lines");
-  return { positions: p.lines.length, chain, claimed_chain: p.chain, errors };
+  return { positions: p.lines.length, chain, claimed_chain: p.chain, errors, warnings: p.warnings };
 }

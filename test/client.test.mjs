@@ -138,3 +138,252 @@ test("live /health smoke (IDEMCORE_LIVE=1)", { skip: process.env.IDEMCORE_LIVE !
   const h = await new Idemcore({ apiKey: "" }).health();
   assert.equal(h.ok, true);
 });
+
+// ---- 403 names the scope the endpoint needs (same wording as idemcore-python 0.3.4; chat added) ----
+import { PermissionDeniedError, IdemcoreError } from "../dist/index.js";
+const RID = V.receipts.hash_only_text.receipt_id;
+const hint = (s) => " (this endpoint needs the " + s + " scope; create or sign in with a key or token that has it)";
+const SCOPE_CALLS = [
+  ["receipts:read", "getReceipt", (c) => c.getReceipt(RID), "GET", "/v1/receipts/" + RID],
+  ["receipts:read", "getReceiptLog", (c) => c.getReceiptLog(RID), "GET", "/v1/receipts/" + RID + "/log"],
+  ["receipts:verify", "verifyRemote", (c) => c.verifyRemote(V.receipts.hash_only_text), "POST", "/v1/receipts/verify"],
+  ["receipts:verify", "replay", (c) => c.replay(RID), "POST", "/v1/receipts/replay"],
+  ["audit:export", "auditExport", (c) => c.auditExport(), "POST", "/v1/audit/export"],
+  ["chat", "chat", (c) => c.chat("hello"), "POST", "/v1/chat/completions"],
+  ["chat", "chatStream", async (c) => { for await (const _ of c.chatStream("hello")) { /* drain */ } }, "POST", "/v1/chat/completions"],
+];
+for (const [scope, name, call, method, path] of SCOPE_CALLS) {
+  test("403 names the " + scope + " scope: " + name, async () => {
+    const { m, c } = setup();
+    m.state.failNext = [[403, "permission_error"]];
+    await assert.rejects(call(c), (e) => {
+      assert.ok(e instanceof PermissionDeniedError);
+      assert.ok(e instanceof IdemcoreError);
+      assert.equal(e.status, 403);
+      assert.equal(e.type, "permission_error");
+      assert.equal(e.name, "PermissionDeniedError");
+      assert.equal(e.message, "injected" + hint(scope));
+      return true;
+    });
+    const q = last(m);
+    assert.equal(q.method, method);
+    assert.equal(q.path, path);
+    assert.equal(m.state.requests.filter((r) => r.path === path).length, 1, "a 403 is not retried");
+  });
+}
+
+test("403 on an endpoint with no scope keeps the server message", async () => {
+  for (const call of [(c) => c.models(), (c) => c.keys()]) {
+    const { m, c } = setup();
+    m.state.failNext = [[403, "permission_error"]];
+    await assert.rejects(call(c), (e) => e instanceof PermissionDeniedError && e.message === "injected");
+  }
+});
+
+function fixed403(message, type = "permission_error", headers = {}) {
+  return async () => new Response(JSON.stringify({ error: { type, message } }), { status: 403, headers: { "content-type": "application/json", ...headers } });
+}
+const client403 = (message, type, headers) => new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: fixed403(message, type, headers) });
+
+test("403 message that already names the scope is left alone", async () => {
+  await assert.rejects(client403("missing scope receipts:read").getReceipt(RID), (e) => e.message === "missing scope receipts:read");
+  await assert.rejects(client403("token lacks audit:export, sorry").auditExport(), (e) => e.message === "token lacks audit:export, sorry");
+  await assert.rejects(client403("this key needs chat").chat("hi"), (e) => e.message === "this key needs chat");
+});
+
+test("a longer scope name or a word containing the scope does not count as naming it", async () => {
+  await assert.rejects(client403("missing scope receipts:read:all").getReceipt(RID), (e) => e.message === "missing scope receipts:read:all" + hint("receipts:read"));
+  await assert.rejects(client403("scope chatty is not enabled for this key").chat("hi"), (e) => e.message === "scope chatty is not enabled for this key" + hint("chat"));
+  await assert.rejects(client403("forbidden").replay(RID), (e) => e.message === "forbidden" + hint("receipts:verify"));
+});
+
+test("403 without a JSON message gets the status text plus the scope", async () => {
+  const f = async () => new Response("denied", { status: 403 });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: f });
+  await assert.rejects(c.getReceipt(RID), (e) => e instanceof PermissionDeniedError && e.message === "HTTP 403" + hint("receipts:read"));
+});
+
+test("403 keeps status, type and headers; other statuses get no hint", async () => {
+  await assert.rejects(client403("no", "permission_error", { "x-request-id": "abc" }).getReceipt(RID), (e) => e.headers["x-request-id"] === "abc" && e.status === 403 && e.type === "permission_error");
+  const { m, c } = setup();
+  m.state.failNext = [[401, "authentication_error"]];
+  await assert.rejects(c.getReceipt(RID), (e) => e instanceof AuthenticationError && e.message === "injected");
+  m.state.failNext = [[404, "not_found_error"]];
+  await assert.rejects(c.getReceipt(RID), (e) => e instanceof NotFoundError && e.message === "injected");
+});
+
+// ---- F13: replaying a full-privacy result sends no messages, salt or token ids ----
+test("replayResult with a full-privacy result sends the receipt id and build, nothing else", async () => {
+  const { m, c } = setup();
+  const r = await c.chat("hello");
+  await c.replayResult({ ...r, privacy: "full" });
+  assert.deepEqual(last(m).body, { receipt_id: r.receiptId });
+  await c.replayResult({ ...r, privacy: "full" }, "alt");
+  assert.deepEqual(last(m).body, { receipt_id: r.receiptId, build: "alt" });
+});
+test("replayResult with a hash_only result still sends the disclosure", async () => {
+  const { m, c } = setup();
+  const r = await c.chat("hello");
+  assert.equal(r.privacy, "hash_only");
+  await c.replayResult(r);
+  const b = last(m).body;
+  assert.equal(b.receipt_id, r.receiptId);
+  assert.deepEqual(b.messages, r.messages);
+  assert.equal(b.salt, r.salt);
+});
+
+// ---- F8: a 200 answer that is not JSON gives IdemcoreError, not a raw SyntaxError ----
+const textClient = (body, headers = {}) => new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: async () => new Response(body, { status: 200, headers }) });
+test("a 200 answer that is not JSON raises IdemcoreError with the status", async () => {
+  const calls = [(c) => c.models(), (c) => c.keys(), (c) => c.getReceipt(RID), (c) => c.getReceiptLog(RID), (c) => c.verifyRemote(V.receipts.hash_only),
+    (c) => c.replay(RID), (c) => c.chat("hi"), (c) => c.auditExport({ format: "json" })];
+  for (const call of calls) {
+    await assert.rejects(call(textClient("<html>oops</html>", { "x-request-id": "r1" })), (e) =>
+      e instanceof IdemcoreError && !(e instanceof SyntaxError) && e.message === "API returned a non-JSON response" && e.status === 200 && e.headers["x-request-id"] === "r1");
+  }
+});
+test("an empty 200 body is also IdemcoreError", async () => {
+  await assert.rejects(textClient("").models(), (e) => e instanceof IdemcoreError && e.status === 200);
+});
+
+// ---- F10: getReceiptLog fills defaults for a body that lacks fields (same as Python) ----
+test("getReceiptLog fills defaults when the body is empty or partial", async () => {
+  const empty = await textClient("{}", { "content-type": "application/json" }).getReceiptLog(RID);
+  assert.deepEqual(empty, { receiptId: RID, receipt: {}, logFormat: "", logText: null });
+  const part = await textClient(JSON.stringify({ receipt_id: RID, log_format: "idemcore-log/r1-public", log_text: "x\n" }), { "content-type": "application/json" }).getReceiptLog(RID);
+  assert.deepEqual(part, { receiptId: RID, receipt: {}, logFormat: "idemcore-log/r1-public", logText: "x\n" });
+});
+test("getReceiptLog still returns a full body unchanged", async () => {
+  const { c } = setup();
+  const l = await c.getReceiptLog(RID);
+  assert.equal(l.receiptId, RID);
+  assert.equal(l.logFormat, "idemcore-log/r1-public");
+  assert.equal(l.logText, V.log_text);
+  assert.equal(l.receipt.receipt_id, RID);
+});
+
+// ---- F11: models() returns an empty list when the body has no data field ----
+test("models() gives [] when the body has no data field", async () => {
+  assert.deepEqual(await textClient("{}", { "content-type": "application/json" }).models(), []);
+  assert.deepEqual(await textClient(JSON.stringify({ object: "list" }), { "content-type": "application/json" }).models(), []);
+});
+test("models() still returns the list", async () => {
+  const { c } = setup();
+  assert.equal((await c.models())[0].id, "qwen2.5-7b-instruct-q4");
+});
+
+// ---- F17: credential errors raised on this machine carry status 401 (as in Python) ----
+test("missing credentials: AuthenticationError with status 401, before any request", async () => {
+  const m = mock();
+  for (const call of [(c) => c.models(), (c) => c.chat("hi")]) {
+    const c = new Idemcore({ apiKey: "", baseURL: "https://api.test", fetch: m.fetch });
+    await assert.rejects(call(c), (e) => e instanceof AuthenticationError && e.status === 401 && e.type === "authentication_error" && /no credentials/.test(e.message));
+  }
+  assert.equal(m.state.requests.length, 0);
+});
+test("bad service-account key shape and unreadable key file: status 401", async () => {
+  const m = mock();
+  assert.throws(() => new Idemcore({ serviceAccountKey: { type: "nope" }, baseURL: "https://api.test", fetch: m.fetch }), (e) => e instanceof AuthenticationError && e.status === 401);
+  const c = new Idemcore({ keyFile: "/nonexistent/path/key.json", baseURL: "https://api.test", fetch: m.fetch });
+  await assert.rejects(c.models(), (e) => e instanceof AuthenticationError && e.status === 401 && /cannot read the credentials file/.test(e.message));
+});
+test("a 401 from the server keeps its status", async () => {
+  const m = mock();
+  await assert.rejects(new Idemcore({ apiKey: "ick_" + "B".repeat(43), baseURL: "https://api.test", fetch: m.fetch }).models(), (e) => e instanceof AuthenticationError && e.status === 401);
+});
+
+// ---- F6: a message role is not checked against a fixed list on this machine (the server validates) ----
+test("a role outside system/user/assistant is sent as given", async () => {
+  const { m, c } = setup();
+  await c.chat([{ role: "system", content: "s" }, { role: "tool", content: "t" }, { role: "developer", content: "d" }]);
+  assert.deepEqual(last(m).body.messages.map((x) => x.role), ["system", "tool", "developer"]);
+});
+test("a message that is not {role: string, content: string} is still rejected", async () => {
+  const { m, c } = setup();
+  for (const bad of [[{ content: "x" }], [{ role: 1, content: "x" }], [{ role: "user" }], [{ role: "user", content: 5 }], [null], []]) {
+    await assert.rejects(c.chat(bad), InvalidRequestError);
+  }
+  assert.equal(m.state.requests.length, 0);
+});
+
+// ---- F7: a status with no class of its own: 4xx gives the base class, 5xx gives InternalServerError ----
+import { InternalServerError } from "../dist/index.js";
+test("unmapped statuses: base class below 500, InternalServerError from 500", async () => {
+  for (const [status, Cls] of [[418, IdemcoreError], [422, IdemcoreError], [451, IdemcoreError], [500, InternalServerError], [502, InternalServerError], [504, InternalServerError]]) {
+    const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: async () => new Response(JSON.stringify({ error: { message: "m" } }), { status }), maxRetries: 0 });
+    await assert.rejects(c.models(), (e) => e.constructor === Cls && e.status === status && e.message === "m" && e.type === "error", String(status));
+  }
+});
+test("mapped statuses keep their class", async () => {
+  const mk = (status, type) => new Idemcore({ apiKey: KEY, baseURL: "https://api.test", maxRetries: 0, fetch: async () => new Response(JSON.stringify({ error: { message: "m", ...(type ? { type } : {}) } }), { status }) });
+  for (const [status, Cls] of [[400, InvalidRequestError], [401, AuthenticationError], [403, PermissionDeniedError], [404, NotFoundError], [413, InvalidRequestError], [415, InvalidRequestError], [429, RateLimitError], [503, ServiceUnavailableError]])
+    await assert.rejects(mk(status).models(), (e) => e.constructor === Cls, String(status));
+  await assert.rejects(mk(500, "server_error").models(), (e) => e.constructor === InternalServerError);
+});
+
+// ---- F16: messages given as a plain string become one user message in verifyRemote and replay ----
+test("verifyRemote and replay wrap a plain-string messages value into one user message", async () => {
+  const { m, c } = setup();
+  await c.verifyRemote(V.receipts.hash_only, { messages: "hello", salt: V.salt_b64u });
+  assert.deepEqual(last(m).body.disclosure.messages, [{ role: "user", content: "hello" }]);
+  await c.replay(RID, { messages: "hello", salt: V.salt_b64u });
+  assert.deepEqual(last(m).body.messages, [{ role: "user", content: "hello" }]);
+  const list = [{ role: "system", content: "s" }, { role: "user", content: "u" }];
+  await c.verifyRemote(V.receipts.hash_only, { messages: list });
+  assert.deepEqual(last(m).body.disclosure.messages, list);
+});
+
+// ---- F14: the stream yields every chunk as received and exposes the receipt id ----
+test("chatStream yields the opening empty-text chunk and every later chunk, in order", async () => {
+  const { c } = setup();
+  const s = c.chatStream("hello");
+  const parts = [];
+  for await (const ch of s) parts.push(ch);
+  assert.equal(parts[0].delta, "");
+  assert.equal(parts[0].finishReason, null);
+  assert.equal(parts.map((p) => p.delta).join(""), V.output_text);
+  assert.equal(parts.at(-1).finishReason, "stop");
+  assert.ok(parts.length >= 4, "opening chunk, two text chunks, final chunk");
+  assert.ok((await s.finalResult()).text === V.output_text);
+});
+test("chatStream.receiptId is null before iteration and the header value after (empty when the response had none)", async () => {
+  const { c } = setup();
+  const s = c.chatStream("hello");
+  assert.equal(s.receiptId, null);
+  const fetchWithHeader = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: async (u, init) => {
+    const r = await mock().fetch(u, init);
+    return new Response(r.body, { status: r.status, headers: { "content-type": "text/event-stream", "idemcore-receipt-id": RID } });
+  } });
+  const s2 = fetchWithHeader.chatStream("hello");
+  for await (const _ of s2) { /* drain */ }
+  assert.equal(s2.receiptId, RID);
+  const noHeader = c.chatStream("hello");
+  for await (const _ of noHeader) { /* drain */ }
+  assert.equal(noHeader.receiptId, "");
+});
+
+// ---- D2: the scope counts as named only as a whole token (no letter, digit, "_", ":", "." or "-" next to it) ----
+test("D2: a scope name with a neighbouring letter, digit, underscore, colon, dot or hyphen does not count", async () => {
+  for (const m of ["needs receipts:read:all", "needs xreceipts:read", "receipts:read_only", "receipts:read-all", "receipts:read.v2", "receipts:readx", "token lacks receipts:read."])
+    await assert.rejects(client403(m).getReceipt(RID), (e) => e.message === m + hint("receipts:read"), m);
+  for (const m of ["receipts:read", "(receipts:read)", "scope receipts:read, please", "x receipts:read; y", "needs receipts:read"])
+    await assert.rejects(client403(m).getReceipt(RID), (e) => e.message === m, m);
+});
+
+// ---- Accept header: a stream request asks for text/event-stream, as the Python SDK does; every other request asks for application/json ----
+test("Accept: chatStream sends text/event-stream; chat, models and the rest send application/json", async () => {
+  const { m, c } = setup();
+  for await (const _ of c.chatStream("hello")) { /* drain */ }
+  assert.equal(last(m).headers.accept, "text/event-stream");
+  await c.chat("hello");
+  assert.equal(last(m).headers.accept, "application/json");
+  await c.models();
+  assert.equal(last(m).headers.accept, "application/json");
+});
+
+// ---- D6: the Role type lists the known roles and still takes any string (type level; the run-time behaviour is F6) ----
+test("D6: a tool message and an unknown role are sent as given", async () => {
+  const { m, c } = setup();
+  await c.chat([{ role: "user", content: "a" }, { role: "tool", content: "b" }, { role: "reviewer", content: "c" }]);
+  assert.deepEqual(last(m).body.messages.map((x) => x.role), ["user", "tool", "reviewer"]);
+});

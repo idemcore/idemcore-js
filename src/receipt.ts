@@ -3,8 +3,9 @@
 // r6-draft commits to a format v2 log through log_format + log_chain instead of chain_digest + chain_check;
 // signing is identical. The draft rules follow the open verifier (idemcore-verifier, receipt_r6.py).
 import { canonicalBytes, canonicalString } from "./canonical.js";
-import { b64uDecode, concat, utf8 } from "./bytes.js";
+import { b64u, b64uDecode, concat, utf8 } from "./bytes.js";
 import { isSafeWhole, LOG_V2, logDigests, logDigestsV2, promptHash, textHash, tokenHash } from "./hash.js";
+import { keySetWarnings } from "./keys.js";
 import type { TrustedKey } from "./keys.js";
 
 export const RECEIPT_VERSION = "r2";
@@ -13,6 +14,19 @@ export const RECEIPT_VERSIONS = ["r1", "r2", "r6-draft"];
 export const R6_DRAFT = "r6-draft";
 const SIG_DOMAIN = utf8("idemcore-receipt/r1\n");
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/;
+const KEY_ID = /^ed25519:[0-9a-f]{16}$/;
+const SIGNATURE = /^[A-Za-z0-9_-]{86}$/; // Ed25519 signature: 64 bytes, base64url without padding
+const ISSUED_PARTS = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)/;
+/** Calendar check of issued_at (shape already checked): a real date, hour 0-23, minute 0-59, second 0-60 (a leap second stays valid). */
+function calendarOk(ts: string): boolean {
+  const m = ISSUED_PARTS.exec(ts);
+  if (!m) return false;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  if (y < 1 || mo < 1 || mo > 12 || d < 1) return false;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  return d <= days && h <= 23 && mi <= 59 && s <= 60;
+}
 const COMMON: Record<string, "str" | "int"> = {
   receipt_version: "str", receipt_id: "str", issued_at: "str", tenant_id: "str", model_id: "str",
   weights_hash: "str", engine_build: "str", privacy: "str", prompt_hash: "str",
@@ -58,9 +72,26 @@ export function receiptField(r: Record<string, unknown>, name: string): unknown 
 }
 
 export type Receipt = Record<string, unknown>;
-export interface Result { level: string; ok: boolean; errors: string[]; [k: string]: unknown }
+/** One level's verdict. warnings: transition-profile notes (each starts with its id, T-1 to T-7); the artefact is accepted now and rejected from 1.0.0. Optional in the 0.5 line (a hand-built object may leave it out); the SDK always fills it on the results it returns. Required from 1.0.0. */
+export interface Result { level: string; ok: boolean; errors: string[]; warnings?: string[]; [k: string]: unknown }
 const result = (level: string, errors: string[], extra: Record<string, unknown> = {}): Result =>
-  ({ level, ok: errors.length === 0, errors, ...extra });
+  ({ level, ok: errors.length === 0, errors, warnings: [], ...extra });
+
+const SOON = " (rejected from 1.0.0)";
+/** Transition-profile warnings for a receipt that already passed checkFormat: T-4 (empty id string), T-5 (negative variant or seed), T-6 (a signature that is not the canonical spelling of its bytes).
+ *  T-3 (duplicate key, number written with fraction or exponent) cannot be seen in a parsed object; use receiptTextWarnings on the JSON text. */
+export function formatWarnings(r: unknown): string[] {
+  const out: string[] = [];
+  if (typeof r !== "object" || r === null || Array.isArray(r)) return out;
+  const o = r as Record<string, unknown>;
+  for (const k of ["receipt_id", "model_id", "engine_build", "engine_version"])
+    if (o[k] === "") out.push("T-4: " + k + " is empty" + SOON);
+  for (const k of ["variant", "seed"])
+    if (typeof o[k] === "number" && (o[k] as number) < 0) out.push("T-5: " + k + " is negative" + SOON);
+  if (typeof o.signature === "string" && SIGNATURE.test(o.signature) && b64u(b64uDecode(o.signature)) !== o.signature)
+    out.push("T-6: the signature is not canonical base64url" + SOON);
+  return out;
+}
 
 export function signingPayload(r: Receipt): Uint8Array {
   const { signature: _s, ...body } = r;
@@ -99,6 +130,17 @@ export function checkFormat(r: unknown): string[] {
     for (const k of OPTIONAL_LISTS)
       if (k in o && (!Array.isArray(o[k]) || (o[k] as unknown[]).length === 0))
         errs.push(`field ${k} must be a non-empty list`);
+    if (Array.isArray(o.attachments))
+      (o.attachments as unknown[]).forEach((it, i) => {
+        const at = "attachments[" + i + "]";
+        if (typeof it !== "object" || it === null || Array.isArray(it)) { errs.push(at + " must be an object"); return; }
+        const m = it as Record<string, unknown>, names = Object.keys(m).sort();
+        if (names.length !== 2 || names[0] !== "name" || names[1] !== "sha256") errs.push(at + " must hold exactly name and sha256");
+        else {
+          if (typeof m.name !== "string") errs.push(at + ".name must be a string");
+          if (typeof m.sha256 !== "string" || !HEX64.test(m.sha256)) errs.push(at + ".sha256 must be 64 lowercase hex");
+        }
+      });
     if (errs.length) return errs;
   }
   for (const k of r6 ? HASH_FIELDS_R6 : HASH_FIELDS) if (!HEX64.test(o[k] as string)) errs.push(`${k} must be 64 lowercase hex`);
@@ -106,9 +148,12 @@ export function checkFormat(r: unknown): string[] {
   if ("output_text_hash" in o && !HEX64.test(o.output_text_hash as string)) errs.push("output_text_hash must be 64 lowercase hex");
   if (!r6 && (typeof o[CHK] !== "string" || !HEX16.test(o[CHK] as string)))
     errs.push(`${CHK} must be 16 lowercase hex`);
+  if (!KEY_ID.test(o.key_id as string)) errs.push("key_id must be ed25519: followed by 16 lowercase hex digits");
+  if (!SIGNATURE.test(o.signature as string)) errs.push("signature must be 86 base64url characters (64 bytes, no padding)");
   if (o.privacy !== "hash_only" && o.privacy !== "full") errs.push("privacy must be hash_only or full");
   if ((o.prompt_tokens as number) < 1 || (o.output_tokens as number) < 0) errs.push("token counts out of range");
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/.test(o.issued_at as string)) errs.push("issued_at must be RFC 3339 UTC (Z)");
+  else if (!calendarOk(o.issued_at as string)) errs.push("issued_at is not a date and time that exist on the calendar");
   try { canonicalString(o); } catch (e) { errs.push((e as Error).message); }
   return errs;
 }
@@ -117,12 +162,15 @@ export async function verifyL1(r: unknown, keys: TrustedKey[]): Promise<Result> 
   const errs = checkFormat(r);
   if (errs.length) return result("L1", errs);
   const rc = r as Receipt;
+  const warnings = formatWarnings(rc);
+  if (keys.length === 0) warnings.push(...keySetWarnings(keys));
   const pk = keys.find((k) => k.keyId === rc.key_id);
-  if (!pk) return result("L1", [`unknown key_id ${String(rc.key_id)} (not in the trusted key set)`]);
+  if (!pk) return result("L1", [`unknown key_id ${String(rc.key_id)} (not in the trusted key set)`], { warnings });
   let sig: Uint8Array;
-  try { sig = b64uDecode(rc.signature as string); } catch { return result("L1", ["signature is not base64url"]); }
-  if (sig.length !== 64 || !(await pk.verify(sig, signingPayload(rc)))) return result("L1", ["signature does not verify"]);
-  return result("L1", [], { key_id: pk.keyId, key_source: pk.source });
+  try { sig = b64uDecode(rc.signature as string); } catch { return result("L1", ["signature is not base64url"], { warnings }); }
+  if (sig.length !== 64 || !(await pk.verify(sig, signingPayload(rc)))) return result("L1", ["signature does not verify"], { warnings });
+  warnings.push(...(pk.warnings ?? []));
+  return result("L1", [], { key_id: pk.keyId, key_source: pk.source, warnings });
 }
 
 export async function verifyL2(r: Receipt, logText: string): Promise<Result> {
@@ -145,7 +193,7 @@ async function verifyL2V2(r: Receipt, logText: string): Promise<Result> {
   if (d.chain !== r.log_chain) errs.push(`log_chain mismatch: receipt ${String(r.log_chain)}, log ${d.chain}`);
   const want = Number(r.prompt_tokens) + Number(r.output_tokens);
   if (d.positions !== want) errs.push(`log covers ${d.positions} positions, receipt says ${want}`);
-  return result("L2", errs, { positions: d.positions, checked: ["log_chain", "positions"] });
+  return result("L2", errs, { positions: d.positions, checked: ["log_chain", "positions"], warnings: d.warnings });
 }
 
 export interface Disclosure { messages?: unknown; outputIds?: number[]; outputText?: string; salt?: Uint8Array | null }

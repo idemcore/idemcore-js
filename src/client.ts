@@ -4,6 +4,22 @@ import type { Receipt } from "./receipt.js";
 import { verifyReceipt, type VerificationResult } from "./verify.js";
 import { VERSION } from "./version.js";
 
+/** The API scope an endpoint needs (null when unknown), so a 403 can name it. Same table as idemcore-python 0.3.4, plus chat. */
+function neededScope(method: string, path: string): string | null {
+  const p = path.split("?", 1)[0];
+  if (p.startsWith("/v1/audit/export")) return "audit:export";
+  if (p.startsWith("/v1/receipts/verify") || p.startsWith("/v1/receipts/replay")) return "receipts:verify";
+  if (method === "GET" && p.startsWith("/v1/receipts/")) return "receipts:read";
+  if (method === "POST" && p.startsWith("/v1/chat/completions")) return "chat";
+  return null;
+}
+/** Add the needed scope to a 403 message, unless the message already names it as a whole token: no letter, digit, "_", ":", "." or "-" next to it. */
+function withScopeHint(message: string, method: string, path: string): string {
+  const scope = neededScope(method, path);
+  if (!scope || new RegExp("(^|[^A-Za-z0-9_:.-])" + scope + "($|[^A-Za-z0-9_:.-])").test(message)) return message;
+  return message + " (this endpoint needs the " + scope + " scope; create or sign in with a key or token that has it)";
+}
+
 /** Contents of a service-account key file (`idemcore service-accounts keys create SA --output-file FILE`). */
 export interface ServiceAccountKey { type: "idemcore_service_account"; version: 1; service_account_id: string; key: string; key_id?: string; org_id?: string; base_url?: string }
 const SA_KEY_RE = /^idsa_[A-Za-z0-9_-]{43}$/;
@@ -11,7 +27,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function checkSaKey(v: unknown, where: string): ServiceAccountKey {
   const k = v as Partial<ServiceAccountKey> | null;
   if (!k || k.type !== "idemcore_service_account" || k.version !== 1 || typeof k.key !== "string" || !SA_KEY_RE.test(k.key) || typeof k.service_account_id !== "string" || !UUID_RE.test(k.service_account_id))
-    throw new AuthenticationError(where + " is not an Idemcore service-account key file (type idemcore_service_account, version 1)", { type: "authentication_error" });
+    throw new AuthenticationError(where + " is not an Idemcore service-account key file (type idemcore_service_account, version 1)", { type: "authentication_error", status: 401 });
   return k as ServiceAccountKey;
 }
 type Cred = { kind: "api_key" | "access_token"; token: string } | { kind: "service_account"; sa: ServiceAccountKey } | { kind: "file"; path: string } | { kind: "none" };
@@ -20,11 +36,12 @@ async function readKeyFile(path: string): Promise<unknown> {
   const spec = "node:fs/promises";
   let text: string;
   try { const fs = (await import(/* @vite-ignore */ /* webpackIgnore: true */ spec)) as { readFile: (p: string, e: string) => Promise<string> }; text = await fs.readFile(path, "utf8"); }
-  catch (e) { throw new AuthenticationError("cannot read the credentials file " + path + ": " + ((e as Error)?.message ?? e), { type: "authentication_error" }); }
-  try { return JSON.parse(text); } catch { throw new AuthenticationError(path + " is not JSON", { type: "authentication_error" }); }
+  catch (e) { throw new AuthenticationError("cannot read the credentials file " + path + ": " + ((e as Error)?.message ?? e), { type: "authentication_error", status: 401 }); }
+  try { return JSON.parse(text); } catch { throw new AuthenticationError(path + " is not JSON", { type: "authentication_error", status: 401 }); }
 }
 
-export type Role = "system" | "user" | "assistant";
+/** The roles the API lists, plus any other string: the role is not checked on this machine, the server validates it. */
+export type Role = "system" | "user" | "assistant" | "tool" | (string & {});
 export interface Message { role: Role; content: string }
 export type Privacy = "hash_only" | "full";
 export interface Usage { prompt_tokens: number; completion_tokens: number; total_tokens: number }
@@ -81,7 +98,7 @@ export interface ChatResult {
 }
 
 export interface StreamChunk { delta: string; finishReason: string | null; raw: Record<string, unknown> }
-export interface ReceiptLog { receiptId: string; receipt: Receipt; logFormat: string; logText: string }
+export interface ReceiptLog { receiptId: string; receipt: Receipt; logFormat: string; logText: string | null }
 
 const RID = /^rcpt_[0-9a-f]{24}$/;
 function credFrom(o: ClientOptions): Cred {
@@ -106,6 +123,12 @@ function headerObj(h: Headers): Record<string, string> {
   return o;
 }
 
+/** Parse a 200 body as JSON; anything else is an IdemcoreError, not a raw SyntaxError. */
+async function jsonBody(res: Response): Promise<any> {
+  try { return await res.json(); }
+  catch { throw new IdemcoreError("API returned a non-JSON response", { type: "error", status: res.status, headers: headerObj(res.headers) }); }
+}
+
 function rid(id: string): string {
   if (typeof id !== "string" || !RID.test(id)) throw new InvalidRequestError(`invalid receipt id: ${String(id)}`, { type: "invalid_request_error" });
   return id;
@@ -116,8 +139,9 @@ function normMessages(m: string | Message[]): Message[] {
   if (!Array.isArray(list) || list.length < 1 || list.length > 64)
     throw new InvalidRequestError("messages must be a non-empty list of at most 64 messages", { type: "invalid_request_error" });
   return list.map((x, i) => {
-    if (!x || !["system", "user", "assistant"].includes(x.role) || typeof x.content !== "string")
-      throw new InvalidRequestError(`messages[${i}] must be {role: system|user|assistant, content: string}`, { type: "invalid_request_error" });
+    // The server owns the list of roles (it can grow, and the docs list "tool" too), so any role string is passed through.
+    if (!x || typeof x.role !== "string" || typeof x.content !== "string")
+      throw new InvalidRequestError(`messages[${i}] must be {role: string, content: string}`, { type: "invalid_request_error" });
     return { role: x.role, content: x.content };
   });
 }
@@ -156,7 +180,7 @@ export class Idemcore {
       else this.#cred = { kind: "service_account", sa: checkSaKey(v, this.#cred.path) };
     }
     const c = this.#cred;
-    if (c.kind === "none") throw new AuthenticationError("no credentials: pass apiKey, accessToken, serviceAccountKey or keyFile, or set IDEMCORE_ACCESS_TOKEN, IDEMCORE_API_KEY or IDEMCORE_CREDENTIALS_FILE", { type: "authentication_error" });
+    if (c.kind === "none") throw new AuthenticationError("no credentials: pass apiKey, accessToken, serviceAccountKey or keyFile, or set IDEMCORE_ACCESS_TOKEN, IDEMCORE_API_KEY or IDEMCORE_CREDENTIALS_FILE", { type: "authentication_error", status: 401 });
     if (c.kind !== "service_account") return c.token;
     if (!force && this.#sa && Date.now() < this.#sa.exp - 60_000) return this.#sa.token;
     const form = new URLSearchParams({ grant_type: "client_credentials", client_id: "sa:" + c.sa.service_account_id, client_secret: c.sa.key, ...(this.#scopes?.length ? { scope: this.#scopes.join(" ") } : {}) });
@@ -173,10 +197,10 @@ export class Idemcore {
     return this.#sa.token;
   }
 
-  async #raw(method: "GET" | "POST", path: string, body?: unknown, auth = true, signal?: AbortSignal): Promise<Response> {
+  async #raw(method: "GET" | "POST", path: string, body?: unknown, auth = true, signal?: AbortSignal, accept = "application/json"): Promise<Response> {
     let bearer = auth ? await this.#bearer() : "";
     let renewed = false;
-    const headers: Record<string, string> = { Accept: "application/json", ...this.#headers };
+    const headers: Record<string, string> = { Accept: accept, ...this.#headers };
     // Browsers forbid setting User-Agent; send a separate client header instead.
     headers["X-Idemcore-Client"] = `idemcore-js/${VERSION}`;
     if (auth) headers.Authorization = "Bearer " + bearer;
@@ -208,7 +232,11 @@ export class Idemcore {
       const h = headerObj(res.headers);
       let payload: unknown = null;
       try { payload = await res.json(); } catch { /* not JSON */ }
-      const err = errorFrom(res.status, payload, h);
+      let err = errorFrom(res.status, payload, h);
+      if (res.status === 403) {
+        const hinted = withScopeHint(err.message, method, path);
+        if (hinted !== err.message) err = new (err.constructor as new (m: string, o: { type: string; status: number | null; headers: Record<string, string> }) => IdemcoreError)(hinted, { type: err.type, status: err.status, headers: err.headers });
+      }
       const retryable = (res.status === 429 && err.type !== "insufficient_quota") || res.status === 503;
       if (retryable && attempt < tries) {
         const ra = Number(h["retry-after"]);
@@ -221,7 +249,7 @@ export class Idemcore {
 
   async #json<T = Record<string, unknown>>(method: "GET" | "POST", path: string, body?: unknown, auth = true): Promise<T> {
     const res = await this.#raw(method, path, body, auth);
-    return (await res.json()) as T;
+    return (await jsonBody(res)) as T;
   }
 
   /** GET /health (no key needed). */
@@ -229,7 +257,7 @@ export class Idemcore {
 
   /** GET /v1/models */
   async models(): Promise<Array<{ id: string; object: string; owned_by: string }>> {
-    return (await this.#json<{ data: Array<{ id: string; object: string; owned_by: string }> }>("GET", "/v1/models")).data;
+    return (await this.#json<{ data?: Array<{ id: string; object: string; owned_by: string }> }>("GET", "/v1/models")).data ?? [];
   }
 
   /** GET /v1/keys: the live receipt-signing public keys (JWKS). */
@@ -254,7 +282,7 @@ export class Idemcore {
   async chat(messages: string | Message[], opts: ChatOptions = {}): Promise<ChatResult> {
     const msgs = normMessages(messages);
     const res = await this.#raw("POST", "/v1/chat/completions", this.#chatBody(msgs, opts, false), true, opts.signal);
-    const d = (await res.json()) as Record<string, any>;
+    const d = (await jsonBody(res)) as Record<string, any>;
     return toResult(d, msgs, headerObj(res.headers));
   }
 
@@ -262,7 +290,7 @@ export class Idemcore {
   chatStream(messages: string | Message[], opts: ChatOptions = {}): ChatStream {
     const msgs = normMessages(messages);
     const body = this.#chatBody(msgs, opts, true);
-    return new ChatStream(() => this.#raw("POST", "/v1/chat/completions", body, true, opts.signal), msgs);
+    return new ChatStream(() => this.#raw("POST", "/v1/chat/completions", body, true, opts.signal, "text/event-stream"), msgs); // the stream:true answer is text/event-stream
   }
 
   /** GET /v1/receipts/{id} */
@@ -273,15 +301,15 @@ export class Idemcore {
   /** GET /v1/receipts/{id}/log: the receipt with its public token log. */
   async getReceiptLog(receiptId: string): Promise<ReceiptLog> {
     const d = await this.#json<Record<string, any>>("GET", `/v1/receipts/${rid(receiptId)}/log`);
-    return { receiptId: d.receipt_id, receipt: d.receipt, logFormat: d.log_format, logText: d.log_text };
+    return { receiptId: d.receipt_id ?? receiptId, receipt: d.receipt ?? {}, logFormat: d.log_format ?? "", logText: d.log_text ?? null };
   }
 
   /** POST /v1/receipts/verify: server-side L1/L2 (+ disclosure when given). */
-  verifyRemote(receipt: Receipt, opts: { logText?: string; messages?: Message[]; salt?: string | null; outputTokenIds?: number[] | null; outputText?: string } = {}) {
+  verifyRemote(receipt: Receipt, opts: { logText?: string; messages?: string | Message[]; salt?: string | null; outputTokenIds?: number[] | null; outputText?: string } = {}) {
     const b: Record<string, unknown> = { receipt };
     if (opts.logText !== undefined) b.log_text = opts.logText;
     const disc: Record<string, unknown> = {};
-    if (opts.messages) disc.messages = opts.messages;
+    if (opts.messages) disc.messages = typeof opts.messages === "string" ? [{ role: "user", content: opts.messages }] : opts.messages;
     if (opts.salt) disc.salt = opts.salt;
     if (opts.outputTokenIds) disc.output_token_ids = opts.outputTokenIds;
     if (opts.outputText !== undefined) disc.output_text = opts.outputText;
@@ -290,9 +318,9 @@ export class Idemcore {
   }
 
   /** POST /v1/receipts/replay: re-run the computation on an independent build (L3). */
-  replay(receiptId: string, opts: { messages?: Message[]; salt?: string | null; outputTokenIds?: number[] | null; build?: "main" | "alt" } = {}) {
+  replay(receiptId: string, opts: { messages?: string | Message[]; salt?: string | null; outputTokenIds?: number[] | null; build?: "main" | "alt" } = {}) {
     const b: Record<string, unknown> = { receipt_id: rid(receiptId) };
-    if (opts.messages) b.messages = opts.messages;
+    if (opts.messages) b.messages = typeof opts.messages === "string" ? [{ role: "user", content: opts.messages }] : opts.messages;
     if (opts.salt) b.salt = opts.salt;
     if (opts.outputTokenIds) b.output_token_ids = opts.outputTokenIds;
     if (opts.build) b.build = opts.build;
@@ -301,6 +329,7 @@ export class Idemcore {
 
   /** Replay a ChatResult, passing the messages and salt a hash_only receipt needs. */
   replayResult(r: ChatResult, build?: "main" | "alt") {
+    if (r.privacy === "full") return this.replay(r.receiptId, { build }); // a full-privacy receipt is replayed from the stored payload: send no content
     return this.replay(r.receiptId, { messages: r.messages, salt: r.salt, outputTokenIds: r.outputTokenIds, build });
   }
 
@@ -312,13 +341,13 @@ export class Idemcore {
     if (opts.includeLogs) b.include_logs = true;
     if (opts.format === "json") b.format = "json";
     const res = await this.#raw("POST", "/v1/audit/export", b);
-    if (opts.format === "json") return res.json();
+    if (opts.format === "json") return jsonBody(res);
     return (await res.text()).split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
   }
 
   /** Verify a ChatResult on this machine: L1 signature, L2 token log (fetched), and disclosure. */
   async verifyLocal(r: ChatResult, opts: { keys?: unknown; fetchLog?: boolean; checkSignature?: boolean; outputText?: string } = {}): Promise<VerificationResult> {
-    const logText = opts.fetchLog === false ? undefined : (await this.getReceiptLog(r.receiptId)).logText;
+    const logText = opts.fetchLog === false ? undefined : (await this.getReceiptLog(r.receiptId)).logText ?? undefined;
     const hasText = typeof r.receipt.output_text_hash === "string";
     return verifyReceipt(r.receipt, {
       keys: opts.keys, logText, messages: r.messages, salt: r.salt,
@@ -360,11 +389,15 @@ export class ChatStream implements AsyncIterable<StreamChunk> {
   #result: ChatResult | null = null;
   #started = false;
   #done: Promise<void> | null = null;
+  #receiptId: string | null = null;
 
   constructor(start: () => Promise<Response>, messages: Message[]) {
     this.#start = start;
     this.#messages = messages;
   }
+
+  /** The receipt id, from the Idemcore-Receipt-Id response header. null until the response headers have arrived (that is, until iteration starts); after that the header value, or "" when the response had none. */
+  get receiptId(): string | null { return this.#receiptId; }
 
   /** The final result (available once the stream has finished). */
   get result(): ChatResult | null { return this.#result; }
@@ -374,6 +407,7 @@ export class ChatStream implements AsyncIterable<StreamChunk> {
     this.#started = true;
     const res = await this.#start();
     const headers = headerObj(res.headers);
+    this.#receiptId = headers["idemcore-receipt-id"] ?? "";
     const reader = res.body!.getReader();
     const dec = new TextDecoder();
     let buf = "", text = "", final: Record<string, any> | null = null, usage: Usage | null = null;
@@ -388,7 +422,7 @@ export class ChatStream implements AsyncIterable<StreamChunk> {
       if (c.finish_reason) final = ev;
       const delta = c.delta?.content ?? "";
       text += delta;
-      return delta || c.finish_reason ? { delta, finishReason: c.finish_reason ?? null, raw: ev } : null;
+      return { delta, finishReason: c.finish_reason ?? null, raw: ev }; // every chunk with a choice, including the opening empty-text one
     };
     try {
       for (;;) {

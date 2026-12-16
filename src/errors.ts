@@ -52,7 +52,8 @@ export function errorFrom(status: number | null, body: unknown, headers: Record<
       : status === 409 ? ConflictError
       : status === 429 ? RateLimitError
       : status === 503 ? ServiceUnavailableError
-      : InternalServerError;
+      : status !== null && status >= 500 ? InternalServerError
+      : IdemcoreError;
   }
   return new C(message, { type: type || "error", status, headers });
 }

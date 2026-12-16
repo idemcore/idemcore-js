@@ -231,8 +231,7 @@ export interface VerifyTraceOptions {
   requireSignature?: boolean;
 }
 
-/** Verify a trace offline: chain, hashes, receipt signatures and commitments, tool hashes, signatures. */
-export async function verifyTrace(trace: Trace, opts: VerifyTraceOptions = {}): Promise<TraceVerification> {
+async function verifyTraceCore(trace: Trace, opts: VerifyTraceOptions = {}): Promise<TraceVerification> {
   const errors: string[] = [], warnings: string[] = [];
   const out: TraceVerification = { ok: false, errors, warnings, steps: 0, modelSteps: 0, toolSteps: 0, signers: [] };
   const man = trace?.manifest, steps = trace?.steps;
@@ -274,6 +273,7 @@ export async function verifyTrace(trace: Trace, opts: VerifyTraceOptions = {}): 
   if (!steps.length && man.head !== man.genesis) errors.push("empty trace: head must equal genesis");
   out.steps = steps.length;
   for (const sg of trace.signatures ?? []) {
+    if (sg?.alg !== "Ed25519") { errors.push("signature " + String(sg?.kid) + ": alg must be Ed25519"); continue; }
     const kid = await checkSig(sg, String(trace.manifest_hash));
     if (kid) out.signers.push(kid); else errors.push(`signature ${String(sg?.kid)} invalid`);
   }
@@ -283,6 +283,26 @@ export async function verifyTrace(trace: Trace, opts: VerifyTraceOptions = {}): 
   } else if (opts.requireSignature && !out.signers.length) errors.push("trace is not signed");
   else if (out.signers.length) warnings.push("signature valid but signer not pinned (pass trustedSigners)");
   out.ok = errors.length === 0;
+  return out;
+}
+
+// T-2: an index or count above 2^53 - 1 cannot be hashed the same way by every implementation. A trace that holds such a number and fails
+// only on its index, links, canonical form or hashes is accepted with a warning now and rejected from 1.0.0. Any other failure still rejects.
+const T2_CHAIN = /^(step \d+: (index |prev does not link|not canonical|hash mismatch)|manifest_hash mismatch|manifest is not canonical|step_count |head does not match|empty trace)/;
+function hasIntegerAbove(v: unknown, limit: number, depth = 0): boolean {
+  if (typeof v === "number") return Number.isInteger(v) && Math.abs(v) > limit;
+  if (depth > 64 || v === null || typeof v !== "object") return false;
+  return (Array.isArray(v) ? v : Object.values(v as Record<string, unknown>)).some((x) => hasIntegerAbove(x, limit, depth + 1));
+}
+
+/** Verify a trace offline: chain, hashes, receipt signatures and commitments, tool hashes, signatures. */
+export async function verifyTrace(trace: Trace, opts: VerifyTraceOptions = {}): Promise<TraceVerification> {
+  const out = await verifyTraceCore(trace, opts);
+  if (!out.ok && out.errors.length > 0 && hasIntegerAbove(trace, Number.MAX_SAFE_INTEGER) && out.errors.every((e) => T2_CHAIN.test(e))) {
+    out.warnings.unshift("T-2: the trace holds an integer above 2^53 - 1, so its hashes cannot be relied on (rejected from 1.0.0)");
+    out.errors.length = 0;
+    out.ok = true;
+  }
   return out;
 }
 

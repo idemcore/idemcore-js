@@ -188,7 +188,9 @@ test("cross-language: Python trace verifies and replays here", async () => {
   await agent(s);
   await s.recordTool("floats", { x: 0.1, y: [1e-7, 2.5] }, { ok: true });
   s.createdAt = "2026-11-01T00:00:00.000Z";
-  writeFileSync(new URL("./fixtures/js.trace.json", import.meta.url), dumpsTrace(await s.finish()));
+  // D3: the committed fixture is rewritten only on request (UPDATE_FIXTURES=1); a normal run writes to a temporary folder, so the tree stays clean
+  const fixture = process.env.UPDATE_FIXTURES ? new URL("./fixtures/js.trace.json", import.meta.url) : mkdtempSync(join(tmpdir(), "idemcore-fixture-")) + "/js.trace.json";
+  writeFileSync(fixture, dumpsTrace(await s.finish()));
 });
 
 test("cli", async () => {

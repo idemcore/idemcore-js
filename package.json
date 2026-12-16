@@ -1,6 +1,6 @@
 {
   "name": "@idemcore/sdk",
-  "version": "0.3.3",
+  "version": "0.5.0",
   "description": "Idemcore API client with signed receipts and local receipt verification. Zero dependencies; Node 18+, browsers, Workers.",
   "license": "Apache-2.0",
   "author": "Don Wick <don.wick@idemcore.net>",
@@ -25,6 +25,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./helpers": {
+      "types": "./dist/helpers.d.ts",
+      "import": "./dist/helpers.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -40,7 +44,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/client.test.mjs test/verify.test.mjs test/trace.test.mjs test/r6.test.mjs test/auth.test.mjs",
+    "test": "npm run build && node --test test/client.test.mjs test/verify.test.mjs test/trace.test.mjs test/r6.test.mjs test/auth.test.mjs test/helpers.test.mjs test/api-surface.test.mjs test/format-rules.test.mjs test/trace-rules.test.mjs",
     "prepublishOnly": "npm test"
   },
   "devDependencies": {
