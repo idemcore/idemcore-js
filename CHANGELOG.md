@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0
+
+Verification follows the Idemcore receipt and log specification 1.0.0-rc.1. Rules marked T-1 to T-7 are accepted with a warning now and rejected from 1.0.0. Valid r1, r2 and r6-draft receipts are accepted as before; no key order, hash or receipt format changed.
+
+- Transition profile: verifyReceipt(), verifyL1(), verifyL2() and the log parser accept the inputs listed as T-1 to T-7 with a warning that starts with the id. T-1 an empty line in a v2 log; T-2 an index above 2^53 - 1; T-3 a duplicate key or a number written with a fraction or exponent (receiptTextWarnings(text)); T-4 an empty receipt_id, model_id, engine_build or engine_version; T-5 a negative variant or seed; T-6 a signature or key value that is not canonical base64url; T-7 an empty key set. Result objects carry a warnings list (verifyReceipt() an aggregated list).
+- checkFormat(): key_id must be ed25519: followed by 16 lowercase hex digits; signature must be 86 base64url characters (a non-canonical last character gives the T-6 warning); issued_at must exist on the calendar (year 0001 to 9999, leap day and second 60 valid). Rejected in both profiles.
+- parseLogV2() / logDigestsV2(), text input: a control character, DEL, NUL, a non-ASCII character, a CR inside a line or a missing final LF is rejected. Pre-split line lists are unchanged.
+- checkFormat(): r6-draft attachments items are checked.
+- verifyTrace(): a step index above 2^53 - 1 is accepted with the T-2 warning when it is the only cause of failure (rejected from 1.0.0); a trace signature whose alg is not Ed25519 is rejected.
+- Key loading (importJwk, importKeySet, and verifyReceipt / verifyTrace with keys) refuses a key object that carries a private component (d, p, q, dp, dq, qi, oth, k); errors never echo key material. kid may be absent; when present it must match the key bytes.
+- textHash() refuses a string with a lone surrogate, like canonicalString() and promptHash(); canonicalString() / canonicalBytes() reject a lone surrogate instead of writing an escape. Valid text gives the same hash as before.
+- verifyReceipt() with checkSignature: false adds a "format" level (checkFormat).
+- New exports: formatWarnings, receiptTextWarnings, keySetWarnings. New subpath @idemcore/sdk/helpers (prototype): the offline helpers only, no client and no network; it needs WebCrypto (browsers, Workers, Deno, Bun, Node 20 and later).
+- Client: a 403 (PermissionDeniedError) names the scope the endpoint needs (whole-token match); chatStream() sends Accept: text/event-stream; ChatStream yields every chunk and has a receiptId getter (null until the response headers arrive); a non-JSON 200 answer raises IdemcoreError; getReceiptLog() fills defaults (logText is string | null); models() returns [] when data is absent; local credential errors carry status 401; message roles are validated by the server (the Role type accepts any string and completes the known roles); an unmapped 4xx gives IdemcoreError; verifyRemote() and replay() accept a plain string as messages; replayResult() for a full-privacy result sends only the receipt id and build.
+- warnings is optional on the exported Result and VerificationResult types (the SDK always fills it).
+
 ## 0.3.3
 
 - Auth: `accessToken` (or `IDEMCORE_ACCESS_TOKEN` / `IDEMCORE_TOKEN`), `serviceAccountKey`, `keyFile` (or
