@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { b64u, b64uDecode, checkFormat, DEFAULT_TRUSTED_KEYS, importKeySet, importJwk, logDigests, verifyDisclosure,
   verifyL1, verifyL2, verifyReceipt, loadKeys, RECEIPT_VERSION, RECEIPT_VERSIONS, chainCheckField, receiptField } from "../dist/index.js";
 import { V } from "./mock.mjs";
+import { webcrypto } from "node:crypto";
 const _dir = dirname(fileURLToPath(import.meta.url));
 const V1 = JSON.parse(readFileSync(join(_dir, "fixtures/vectors_r1.json"), "utf8"));
 const V2 = JSON.parse(readFileSync(join(_dir, "fixtures/vectors_r2.json"), "utf8"));
@@ -94,8 +95,9 @@ test("r1 and r2 reference vectors verify", async () => {
 
 // ---- F-10: a key object with a private component is rejected, and its content is never echoed ----
 async function syntheticKeyPair() {
-  const kp = await globalThis.crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  return { priv: await globalThis.crypto.subtle.exportKey("jwk", kp.privateKey), pub: await globalThis.crypto.subtle.exportKey("jwk", kp.publicKey) };
+  const subtle = (globalThis.crypto ?? webcrypto).subtle; // Node 18 has no global WebCrypto
+  const kp = await subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  return { priv: await subtle.exportKey("jwk", kp.privateKey), pub: await subtle.exportKey("jwk", kp.publicKey) };
 }
 const PRIV_MSG = "key object carries a private component; load the public key instead";
 
