@@ -26,11 +26,11 @@ npm install @idemcore/sdk
 
 1. Sign in to the console at <https://console.idemcore.net/#/login> (the public
    preview is free, with preview limits).
-2. Create an API key. It starts with `ick_` and is shown only once.
+2. Create an API key. New keys start with `idc_live_` (older `ick_` keys keep working) and are shown only once.
 3. Export it:
 
 ```sh
-export IDEMCORE_API_KEY="ick_..."
+export IDEMCORE_API_KEY="idc_live_..."
 ```
 
 On Node the client reads `IDEMCORE_API_KEY` (and optionally `IDEMCORE_BASE_URL`,
