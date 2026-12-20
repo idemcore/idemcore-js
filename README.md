@@ -146,8 +146,11 @@ All errors extend `IdemcoreError` with `status`, `type` and `message`:
 `ConflictError` (409), `InvalidRequestError` (400/415), `RateLimitError` (429,
 `.retryAfter`), `InsufficientQuotaError` (429), `ServiceUnavailableError` (503),
 `InternalServerError` (5xx), `APIConnectionError` (network). GET requests are retried on
-429/503 (`maxRetries`, default 2). Chat is never retried automatically, so a retry never
-creates a second receipt behind your back.
+429/503 (`maxRetries`, default 2). POST requests, including chat, retry only when the API
+returns HTTP 503 with `code` `warming_up` (the service is starting and nothing was billed).
+Those retries honor `Retry-After` and stop after `warmupTimeout` ms (default 120000; set 0
+to disable) or when the request `AbortSignal` fires. Other POST failures are not retried,
+so a retry never creates a second receipt behind your back.
 
 ## Using the OpenAI SDK instead
 

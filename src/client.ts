@@ -62,8 +62,10 @@ export interface ClientOptions {
   baseURL?: string;
   /** Per-request timeout in ms (default 120000). */
   timeout?: number;
-  /** Retries for GET requests on 429/503 and network errors (default 2). Chat is never retried. */
+  /** Retries for GET requests on 429/503 and network errors (default 2). POST is not retried on those failures. */
   maxRetries?: number;
+  /** Max total wait in ms for HTTP 503 `warming_up` retries on POST (default 120000). Set 0 to disable. */
+  warmupTimeout?: number;
   /** Custom fetch (tests, proxies). Defaults to globalThis.fetch. */
   fetch?: typeof fetch;
   /** Extra headers sent on every request. */
@@ -148,10 +150,56 @@ function normMessages(m: string | Message[]): Message[] {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Per-sleep cap and fallback when Retry-After is missing or invalid, for POST `warming_up` waits. */
+const WARMUP_SLEEP_MAX_S = 30;
+const WARMUP_SLEEP_FALLBACK_MS = 3_000;
+/** Attempt cap so a Retry-After of 0 cannot spin forever inside the wait budget. */
+const WARMUP_MAX_ATTEMPTS = 40;
+
+/** True when a 503 JSON body names `warming_up` on `error.code` or, defensively, top-level `code`. */
+function isWarmingUp(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const p = payload as { code?: unknown; error?: unknown };
+  if (p.code === "warming_up") return true;
+  return !!p.error && typeof p.error === "object" && (p.error as { code?: unknown }).code === "warming_up";
+}
+
+/** Milliseconds to wait after a `warming_up` 503: Retry-After seconds, clamped to 30 s; 3 s if missing or invalid. */
+function warmupDelayMs(headers: Record<string, string>): number {
+  const raw = headers["retry-after"];
+  const ra = Number(raw);
+  if (raw !== undefined && raw !== "" && Number.isFinite(ra) && ra >= 0)
+    return Math.min(ra, WARMUP_SLEEP_MAX_S) * 1000;
+  return WARMUP_SLEEP_FALLBACK_MS;
+}
+
+function abortError(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  return new DOMException("This operation was aborted", "AbortError");
+}
+
+/** Sleep that rejects immediately when `signal` aborts, including while the timer is running. */
+function sleepOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(abortError(signal));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError(signal!));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export class Idemcore {
   readonly baseURL: string;
   readonly timeout: number;
   readonly maxRetries: number;
+  readonly warmupTimeout: number;
   #cred: Cred;
   #scopes?: string[];
   #sa?: { token: string; exp: number };
@@ -164,6 +212,7 @@ export class Idemcore {
     this.baseURL = (opts.baseURL ?? env("IDEMCORE_BASE_URL") ?? "https://api.idemcore.net").replace(/\/+$/, "").replace(/\/v1$/, "");
     this.timeout = opts.timeout ?? 120_000;
     this.maxRetries = opts.maxRetries ?? 2;
+    this.warmupTimeout = opts.warmupTimeout ?? 120_000;
     const f = opts.fetch ?? globalThis.fetch;
     if (typeof f !== "function") throw new IdemcoreError("no fetch implementation available (Node 18+ required)");
     this.#fetch = f.bind(globalThis);
@@ -206,6 +255,7 @@ export class Idemcore {
     if (auth) headers.Authorization = "Bearer " + bearer;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const tries = method === "GET" ? this.maxRetries + 1 : 1;
+    let warmupWaited = 0;
     for (let attempt = 1; ; attempt++) {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), this.timeout);
@@ -237,7 +287,17 @@ export class Idemcore {
         const hinted = withScopeHint(err.message, method, path);
         if (hinted !== err.message) err = new (err.constructor as new (m: string, o: { type: string; status: number | null; headers: Record<string, string> }) => IdemcoreError)(hinted, { type: err.type, status: err.status, headers: err.headers });
       }
-      const retryable = (res.status === 429 && err.type !== "insufficient_quota") || res.status === 503;
+      // POST retries only HTTP 503 `warming_up` (nothing billed). Other POST failures stay single-try.
+      if (method === "POST" && res.status === 503 && isWarmingUp(payload) && this.warmupTimeout > 0
+          && attempt < WARMUP_MAX_ATTEMPTS) {
+        const wait = warmupDelayMs(h);
+        if (warmupWaited + wait <= this.warmupTimeout) {
+          await sleepOrAbort(wait, signal);
+          warmupWaited += wait;
+          continue;
+        }
+      }
+      const retryable = method === "GET" && ((res.status === 429 && err.type !== "insufficient_quota") || res.status === 503);
       if (retryable && attempt < tries) {
         const ra = Number(h["retry-after"]);
         await sleep(Number.isFinite(ra) && h["retry-after"] !== undefined ? Math.min(ra, 30) * 1000 : 1000 * attempt);
