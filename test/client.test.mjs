@@ -387,3 +387,208 @@ test("D6: a tool message and an unknown role are sent as given", async () => {
   await c.chat([{ role: "user", content: "a" }, { role: "tool", content: "b" }, { role: "reviewer", content: "c" }]);
   assert.deepEqual(last(m).body.messages.map((x) => x.role), ["user", "tool", "reviewer"]);
 });
+
+// ---- POST retries HTTP 503 warming_up only; other POST failures stay single-try ----
+import { APIConnectionError } from "../dist/index.js";
+
+const jsonRes = (status, obj, headers = {}) =>
+  new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json", ...headers } });
+
+function warmingBody({ nested = true, code = "warming_up", type = "service_unavailable" } = {}) {
+  const error = { type, message: "Nothing was billed. Please retry after the retry-after interval.", ...(nested ? { code } : {}) };
+  return nested ? { error } : { code, error: { type, message: error.message } };
+}
+
+/** First `n` matching POSTs return the given 503 (or other) response; later calls use the mock API. */
+function failThenMock({ n, status = 503, body, headers = {}, match = (u) => u.pathname === "/v1/chat/completions" } = {}) {
+  const m = mock();
+  let hits = 0;
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url);
+    if (match(u) && hits < n) {
+      hits++;
+      const reqHeaders = Object.fromEntries(Object.entries(init.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+      m.state.requests.push({ method: init.method, path: u.pathname + u.search, headers: reqHeaders, body: init.body ? JSON.parse(init.body) : null });
+      return jsonRes(status, body, headers);
+    }
+    return m.fetch(url, init);
+  };
+  return { m, fetch, hits: () => hits };
+}
+
+const chatPosts = (m) => m.state.requests.filter((r) => r.path === "/v1/chat/completions").length;
+
+test("POST chat retries HTTP 503 warming_up and then succeeds", async () => {
+  const { m, fetch } = failThenMock({
+    n: 3,
+    body: warmingBody(),
+    headers: { "retry-after": "0" },
+  });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+  const r = await c.chat("hi");
+  assert.equal(r.text, V.output_text);
+  assert.equal(chatPosts(m), 4);
+});
+
+test("POST chat retries top-level warming_up code as well as error.code", async () => {
+  const { m, fetch } = failThenMock({
+    n: 1,
+    body: warmingBody({ nested: false }),
+    headers: { "retry-after": "0" },
+  });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+  assert.equal((await c.chat("hi")).text, V.output_text);
+  assert.equal(chatPosts(m), 2);
+});
+
+test("POST chat fails with ServiceUnavailableError when the warming_up wait budget is exhausted", async () => {
+  const { m, fetch } = failThenMock({
+    n: 100,
+    body: warmingBody(),
+    headers: { "retry-after": "0.02" },
+  });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch, warmupTimeout: 30 });
+  await assert.rejects(c.chat("hi"), (e) => e instanceof ServiceUnavailableError && e.status === 503);
+  assert.ok(chatPosts(m) >= 2, "retried at least once before the budget ran out");
+  assert.ok(chatPosts(m) < 10, "stopped instead of retrying without bound");
+});
+
+test("POST chat does not retry warming_up when warmupTimeout is 0", async () => {
+  const { m, fetch } = failThenMock({
+    n: 5,
+    body: warmingBody(),
+    headers: { "retry-after": "0" },
+  });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch, warmupTimeout: 0 });
+  await assert.rejects(c.chat("hi"), ServiceUnavailableError);
+  assert.equal(chatPosts(m), 1);
+});
+
+test("AbortSignal aborts during a warming_up wait", async () => {
+  const { m, fetch } = failThenMock({
+    n: 5,
+    body: warmingBody(),
+    headers: { "retry-after": "10" },
+  });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+  const ac = new AbortController();
+  const t0 = Date.now();
+  const pending = c.chat("hi", { signal: ac.signal });
+  setTimeout(() => ac.abort(), 40);
+  await assert.rejects(pending, (e) => e?.name === "AbortError");
+  assert.ok(Date.now() - t0 < 2000, "aborted without waiting for Retry-After");
+  assert.equal(chatPosts(m), 1);
+});
+
+test("POST chat does not retry generic 503, 429, 500, or connection errors", async () => {
+  {
+    const { m, fetch } = failThenMock({
+      n: 3,
+      body: { error: { type: "service_unavailable", code: "model_unavailable", message: "injected" } },
+      headers: { "retry-after": "0" },
+    });
+    const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+    await assert.rejects(c.chat("hi"), ServiceUnavailableError);
+    assert.equal(chatPosts(m), 1);
+  }
+  {
+    const { m, fetch } = failThenMock({
+      n: 3,
+      body: { error: { type: "service_unavailable", message: "injected" } },
+      headers: { "retry-after": "0" },
+    });
+    const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+    await assert.rejects(c.chat("hi"), ServiceUnavailableError);
+    assert.equal(chatPosts(m), 1);
+  }
+  {
+    const { m, fetch } = failThenMock({
+      n: 3,
+      status: 429,
+      body: { error: { type: "rate_limit_error", message: "injected" } },
+      headers: { "retry-after": "0" },
+    });
+    const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+    await assert.rejects(c.chat("hi"), RateLimitError);
+    assert.equal(chatPosts(m), 1);
+  }
+  {
+    const { m, fetch } = failThenMock({
+      n: 3,
+      status: 500,
+      body: { error: { type: "server_error", message: "injected" } },
+    });
+    const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+    await assert.rejects(c.chat("hi"), InternalServerError);
+    assert.equal(chatPosts(m), 1);
+  }
+  {
+    let calls = 0;
+    const c = new Idemcore({
+      apiKey: KEY, baseURL: "https://api.test",
+      fetch: async () => { calls++; throw new TypeError("fetch failed"); },
+    });
+    await assert.rejects(c.chat("hi"), APIConnectionError);
+    assert.equal(calls, 1);
+  }
+});
+
+test("streaming POST retries HTTP 503 warming_up before the stream starts", async () => {
+  const { m, fetch } = failThenMock({
+    n: 2,
+    body: warmingBody(),
+    headers: { "retry-after": "0" },
+  });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+  const r = await c.chatStream("hi").finalResult();
+  assert.equal(r.text, V.output_text);
+  assert.equal(chatPosts(m), 3);
+});
+
+test("streaming POST does not retry a generic 503 before the stream starts", async () => {
+  const { m, fetch } = failThenMock({
+    n: 3,
+    body: { error: { type: "service_unavailable", code: "model_unavailable", message: "injected" } },
+    headers: { "retry-after": "0" },
+  });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+  await assert.rejects(c.chatStream("hi").finalResult(), ServiceUnavailableError);
+  assert.equal(chatPosts(m), 1);
+});
+
+test("POST chat uses a short fallback wait when warming_up has no Retry-After", async () => {
+  const { m, fetch } = failThenMock({ n: 1, body: warmingBody() });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+  const t0 = Date.now();
+  assert.equal((await c.chat("hi")).text, V.output_text);
+  const elapsed = Date.now() - t0;
+  assert.ok(elapsed >= 2000 && elapsed < 6000, "fallback wait is a few seconds, got " + elapsed);
+  assert.equal(chatPosts(m), 2);
+});
+
+test("default warmupTimeout is 120000 and can be set on the client", () => {
+  const m = mock();
+  assert.equal(new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: m.fetch }).warmupTimeout, 120_000);
+  assert.equal(new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch: m.fetch, warmupTimeout: 0 }).warmupTimeout, 0);
+});
+
+test("GET still retries a generic 503, and POST verify does not", async () => {
+  const { m, c } = setup();
+  m.state.failNext = [[503, "service_unavailable", { "retry-after": "0" }]];
+  assert.ok(await c.models());
+  m.state.failNext = [[503, "service_unavailable", { "retry-after": "0" }]];
+  await assert.rejects(c.verifyRemote(V.receipts.hash_only), ServiceUnavailableError);
+  assert.equal(m.state.requests.filter((r) => r.path === "/v1/receipts/verify").length, 1);
+});
+
+test("POST verify retries warming_up the same way as chat", async () => {
+  const { m, fetch } = failThenMock({
+    n: 1,
+    body: warmingBody(),
+    headers: { "retry-after": "0" },
+    match: (u) => u.pathname === "/v1/receipts/verify",
+  });
+  const c = new Idemcore({ apiKey: KEY, baseURL: "https://api.test", fetch });
+  assert.equal((await c.verifyRemote(V.receipts.hash_only)).ok, true);
+  assert.equal(m.state.requests.filter((r) => r.path === "/v1/receipts/verify").length, 2);
+});

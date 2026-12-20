@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Client: POST requests, including `/v1/chat/completions` (plain and streaming), retry HTTP 503 responses whose JSON body has `error.code` `warming_up` (or top-level `code` `warming_up`). Retries honor `Retry-After` (clamped per wait, with a short fallback), stop after `warmupTimeout` ms (default 120000; `0` disables), and abort immediately when the request `AbortSignal` fires. Other POST failures (generic 503, 429, 500, network errors) are still not retried. GET retry behavior is unchanged.
+
 ## 0.5.0
 
 Verification follows the Idemcore receipt and log specification 1.0.0-rc.1. Rules marked T-1 to T-7 are accepted with a warning now and rejected from 1.0.0. Valid r1, r2 and r6-draft receipts are accepted as before; no key order, hash or receipt format changed.
