@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 - Client: POST requests, including `/v1/chat/completions` (plain and streaming), retry HTTP 503 responses whose JSON body has `error.code` `warming_up` (or top-level `code` `warming_up`). Retries honor `Retry-After` (clamped per wait, with a short fallback), stop after `warmupTimeout` ms (default 120000; `0` disables), and abort immediately when the request `AbortSignal` fires. Other POST failures (generic 503, 429, 500, network errors) are still not retried. GET retry behavior is unchanged.
 
