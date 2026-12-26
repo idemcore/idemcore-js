@@ -1,7 +1,7 @@
 import { useNodeCrypto } from "./node-crypto.js";
 export { Idemcore, ChatStream } from "./client.js";
 export type { ServiceAccountKey } from "./client.js";
-export type { ChatOptions, ChatResult, ClientOptions, Message, Privacy, ReceiptLog, Role, StreamChunk, Usage } from "./client.js";
+export type { ChatOptions, ChatResult, ClientOptions, ContentPart, ImageUrlContentPart, Message, MessageContent, Privacy, ReceiptLog, Role, StreamChunk, TextContentPart, Usage } from "./client.js";
 export * from "./errors.js";
 export { verifyReceipt, loadKeys } from "./verify.js";
 export type { VerificationResult, VerifyOptions } from "./verify.js";

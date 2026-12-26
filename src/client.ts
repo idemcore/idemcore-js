@@ -42,7 +42,14 @@ async function readKeyFile(path: string): Promise<unknown> {
 
 /** The roles the API lists, plus any other string: the role is not checked on this machine, the server validates it. */
 export type Role = "system" | "user" | "assistant" | "tool" | (string & {});
-export interface Message { role: Role; content: string }
+/** A text part of an OpenAI-style multimodal message. */
+export interface TextContentPart { type: "text"; text: string }
+/** An image part of an OpenAI-style multimodal message: an https URL or a data: URL (for example data:image/png;base64,...). */
+export interface ImageUrlContentPart { type: "image_url"; image_url: { url: string; detail?: string } }
+export type ContentPart = TextContentPart | ImageUrlContentPart;
+/** Message content: plain text, or a list of text and image parts (vision and OCR models). */
+export type MessageContent = string | ContentPart[];
+export interface Message { role: Role; content: MessageContent }
 export type Privacy = "hash_only" | "full";
 export interface Usage { prompt_tokens: number; completion_tokens: number; total_tokens: number }
 
@@ -136,14 +143,28 @@ function rid(id: string): string {
   return id;
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** True for a string, or a non-empty list of {type:"text", text} and {type:"image_url", image_url:{url, detail?}} parts. */
+function validContent(c: unknown): boolean {
+  if (typeof c === "string") return true;
+  if (!Array.isArray(c) || c.length === 0) return false;
+  return c.every((p) => {
+    if (!isObj(p)) return false;
+    if (p.type === "text") return typeof p.text === "string";
+    if (p.type === "image_url") return isObj(p.image_url) && typeof p.image_url.url === "string" && p.image_url.url.length > 0
+      && (p.image_url.detail === undefined || typeof p.image_url.detail === "string");
+    return false;
+  });
+}
+
 function normMessages(m: string | Message[]): Message[] {
   const list = typeof m === "string" ? [{ role: "user" as Role, content: m }] : m;
   if (!Array.isArray(list) || list.length < 1 || list.length > 64)
     throw new InvalidRequestError("messages must be a non-empty list of at most 64 messages", { type: "invalid_request_error" });
   return list.map((x, i) => {
     // The server owns the list of roles (it can grow, and the docs list "tool" too), so any role string is passed through.
-    if (!x || typeof x.role !== "string" || typeof x.content !== "string")
-      throw new InvalidRequestError(`messages[${i}] must be {role: string, content: string}`, { type: "invalid_request_error" });
+    if (!x || typeof x.role !== "string" || !validContent(x.content))
+      throw new InvalidRequestError(`messages[${i}] must be {role: string, content: string | content parts[]}, where each part is {type: "text", text} or {type: "image_url", image_url: {url}}`, { type: "invalid_request_error" });
     return { role: x.role, content: x.content };
   });
 }
