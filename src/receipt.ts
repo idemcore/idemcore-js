@@ -43,8 +43,14 @@ const { chain_digest: _cd, chain_check: _cc, ...COMMON_R6 } = COMMON;
 const REQUIRED_R6: Record<string, "str" | "int"> = { ...COMMON_R6, variant: "int", engine_version: "str", log_format: "str", log_chain: "str" };
 const HASH_FIELDS_R6 = ["weights_hash", "prompt_hash", "params_hash", "output_token_hash", "log_chain"];
 // output_text_hash is a proposed optional field (see EMBED_SPEC in the extension repo).
-const OPTIONAL: Record<string, "str"> = { finish_reason: "str", request_id: "str", output_text_hash: "str" };
+// input_commitment_sha256, output_commitment_sha256 and output_tokens_sha256: optional SHA-256 commitments on multimodal (vision and OCR) receipts.
+const OPTIONAL: Record<string, "str"> = { finish_reason: "str", request_id: "str", output_text_hash: "str",
+  input_commitment_sha256: "str", output_commitment_sha256: "str", output_tokens_sha256: "str" };
+const COMMITMENTS = ["input_commitment_sha256", "output_commitment_sha256", "output_tokens_sha256"];
 const OPTIONAL_LISTS = ["attachments"]; // r6-draft only: a non-empty list when present
+// r6-draft attachment entries: name and sha256, plus the image metadata the API signs with vision and OCR receipts.
+const ATTACHMENT_META = ["id", "bytes", "mime", "width", "height", "uploaded_at", "exif"];
+const ATT_MIMES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
 const HASH_FIELDS = ["weights_hash", "prompt_hash", "params_hash", "output_token_hash", "chain_digest"];
 const r1Legacy = (r: Record<string, unknown>) => Object.keys(r).filter((k) => !(k in REQUIRED_R1) && !(k in OPTIONAL)).sort();
 /** Name of the 16-hex chain check field for this receipt's version (`chain_check` in r2; its earlier name in r1). */
@@ -134,11 +140,29 @@ export function checkFormat(r: unknown): string[] {
       (o.attachments as unknown[]).forEach((it, i) => {
         const at = "attachments[" + i + "]";
         if (typeof it !== "object" || it === null || Array.isArray(it)) { errs.push(at + " must be an object"); return; }
-        const m = it as Record<string, unknown>, names = Object.keys(m).sort();
-        if (names.length !== 2 || names[0] !== "name" || names[1] !== "sha256") errs.push(at + " must hold exactly name and sha256");
+        const m = it as Record<string, unknown>, names = Object.keys(m);
+        // Text-attachment receipts carry exactly name and sha256; vision and OCR receipts also carry image metadata.
+        if (!("name" in m) || !("sha256" in m) || names.some((k) => k !== "name" && k !== "sha256" && !ATTACHMENT_META.includes(k)))
+          errs.push(at + " must hold name and sha256, plus the image fields id, bytes, mime, width, height, uploaded_at and exif");
         else {
           if (typeof m.name !== "string") errs.push(at + ".name must be a string");
           if (typeof m.sha256 !== "string" || !HEX64.test(m.sha256)) errs.push(at + ".sha256 must be 64 lowercase hex");
+          if ("id" in m && (typeof m.id !== "string" || !/^att_[0-9a-f]{24}$/.test(m.id))) errs.push(at + ".id must be att_ followed by 24 lowercase hex");
+          for (const k of ["bytes", "width", "height"]) {
+            if (k in m && (!isSafeWhole(m[k]) || (m[k] as number) < 1)) errs.push(at + "." + k + " must be a positive integer");
+          }
+          if ("mime" in m && (typeof m.mime !== "string" || !ATT_MIMES.includes(m.mime))) errs.push(at + ".mime is not a supported image format");
+          if ("uploaded_at" in m && (typeof m.uploaded_at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/.test(m.uploaded_at) || !calendarOk(m.uploaded_at))) {
+            errs.push(at + ".uploaded_at must be RFC 3339 UTC (Z)");
+          }
+          if ("exif" in m) {
+            const e = m.exif;
+            if (typeof e !== "object" || e === null || Array.isArray(e) || !Object.keys(e).length) errs.push(at + ".exif must be a non-empty object");
+            else for (const [k, x] of Object.entries(e)) {
+              if (!["datetime_original", "make", "model"].includes(k)) errs.push(at + ".exif: unknown field " + k);
+              else if (typeof x !== "string" || !x || x.length > 64) errs.push(at + ".exif." + k + " must be a string (max 64)");
+            }
+          }
         }
       });
     if (errs.length) return errs;
@@ -146,6 +170,7 @@ export function checkFormat(r: unknown): string[] {
   for (const k of r6 ? HASH_FIELDS_R6 : HASH_FIELDS) if (!HEX64.test(o[k] as string)) errs.push(`${k} must be 64 lowercase hex`);
   if (r6 && o.log_format !== LOG_V2) errs.push(`log_format must be ${LOG_V2}`);
   if ("output_text_hash" in o && !HEX64.test(o.output_text_hash as string)) errs.push("output_text_hash must be 64 lowercase hex");
+  for (const k of COMMITMENTS) if (k in o && !HEX64.test(o[k] as string)) errs.push(k + " must be 64 lowercase hex");
   if (!r6 && (typeof o[CHK] !== "string" || !HEX16.test(o[CHK] as string)))
     errs.push(`${CHK} must be 16 lowercase hex`);
   if (!KEY_ID.test(o.key_id as string)) errs.push("key_id must be ed25519: followed by 16 lowercase hex digits");

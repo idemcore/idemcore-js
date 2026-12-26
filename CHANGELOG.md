@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2
+
+- Client: `chat` and `chatStream` accept OpenAI-style multimodal `content` arrays, so a message can carry text and image parts (`{ type: "text", text }` and `{ type: "image_url", image_url: { url, detail? } }`) for vision and OCR models. Plain string content works as before; malformed parts are rejected before sending. New exported types: `MessageContent`, `ContentPart`, `TextContentPart`, `ImageUrlContentPart`.
+- Offline verification: receipts from vision and OCR models carry the optional SHA-256 fields `input_commitment_sha256`, `output_commitment_sha256` and `output_tokens_sha256`. They are accepted when present and must be 64 lowercase hex; unknown fields are still rejected. Their r6-draft `attachments` entries may also carry the image metadata `id`, `bytes`, `mime`, `width`, `height`, `uploaded_at` and `exif`, which is checked when present. Text receipts verify as before.
+
 ## 0.5.1
 
 - Client: POST requests, including `/v1/chat/completions` (plain and streaming), retry HTTP 503 responses whose JSON body has `error.code` `warming_up` (or top-level `code` `warming_up`). Retries honor `Retry-After` (clamped per wait, with a short fallback), stop after `warmupTimeout` ms (default 120000; `0` disables), and abort immediately when the request `AbortSignal` fires. Other POST failures (generic 503, 429, 500, network errors) are still not retried. GET retry behavior is unchanged.
